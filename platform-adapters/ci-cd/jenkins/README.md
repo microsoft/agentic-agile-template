@@ -26,11 +26,16 @@ with deployment credentials. Configure the SCM plugin's branch/PR discovery and
 trust behavior deliberately; do not disable the Groovy sandbox or approve unsafe
 scripts to make a contribution build pass.
 
+For pull requests, configure the SCM source to build the provider's current
+merge result, or require the source branch to be up-to-date before merge. A
+successful build of a stale source head is not sufficient merge validation.
+
 ## Review Cycle
 
-Publish the build status through your configured SCM integration and require it
-before merge. Attach the exact revision and build URL to the PR's Review-Cycle
-Log, then request one review for the complete batch. A human merges.
+Publish the build status for the current merge result (or enforce an up-to-date
+source branch) through your configured SCM integration and require it before
+merge. Attach the tested revision and build URL to the PR's Review-Cycle Log,
+then request one review for the complete batch. A human merges.
 
 ## Official References
 

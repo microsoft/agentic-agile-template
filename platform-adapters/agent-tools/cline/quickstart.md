@@ -17,25 +17,58 @@ your-repo/
 
 ## Setup Steps
 
-1. Copy the rule into the project:
+1. Choose one supported target and copy the rule. The default target below
+   refuses to overwrite an existing rule and stops if `.clinerules` is a legacy
+   file:
 
    ```bash
-   mkdir -p /path/to/your-repo/.clinerules
-   cp platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md /path/to/your-repo/.clinerules/agentic-agile.md
+   repo=/path/to/your-repo
+   if [ -e "$repo/.clinerules" ] && [ ! -d "$repo/.clinerules" ]; then
+     printf 'Existing .clinerules file; use the .cline/rules alternative or migrate it manually.\n' >&2
+     exit 1
+   fi
+   target="$repo/.clinerules/agentic-agile.md"
+   if [ -e "$target" ]; then
+     printf 'Target already exists; review and merge it manually before copying.\n' >&2
+     exit 1
+   fi
+   mkdir -p "$repo/.clinerules"
+   cp platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md "$target"
+   ```
+
+   If `.clinerules` is a legacy file, leave it untouched while choosing the
+   supported `.cline/rules/` alternative:
+
+   ```bash
+   repo=/path/to/your-repo
+   target="$repo/.cline/rules/agentic-agile.md"
+   if [ -e "$target" ]; then
+     printf 'Target already exists; review and merge it manually before copying.\n' >&2
+     exit 1
+   fi
+   mkdir -p "$repo/.cline/rules"
+   cp platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md "$target"
    ```
 
 2. Replace all `[bracketed]` or commented placeholders with your project's
    purpose, architecture, conventions, tests, workflow, and safety boundaries.
-3. Keep the rule focused and remove sections that do not apply. If your team
-   uses `.cline/rules/` instead, place the same Markdown file there and change
-   its review-cycle link to `../../docs/agentic-review-cycle.md`; the default
-   `.clinerules/` location uses `../docs/agentic-review-cycle.md`.
+3. Keep the rule focused and remove sections that do not apply. For the
+   `.cline/rules/` target, change its review-cycle link to
+   `../../docs/agentic-review-cycle.md`; the default `.clinerules/` location
+   uses `../docs/agentic-review-cycle.md`.
 4. Open Cline's Rules panel and verify the workspace rule is detected and
-   enabled. Commit the file after review:
+   enabled. After review, stage and commit only the target you selected:
 
    ```bash
-   git add .clinerules/agentic-agile.md
-   git commit -m "docs: add Cline workspace rule"
+   # For the default .clinerules/ target:
+   git -C /path/to/your-repo add .clinerules/agentic-agile.md
+   git -C /path/to/your-repo commit -m "docs: add Cline workspace rule"
+   ```
+
+   ```bash
+   # For the .cline/rules/ alternative:
+   git -C /path/to/your-repo add .cline/rules/agentic-agile.md
+   git -C /path/to/your-repo commit -m "docs: add Cline workspace rule"
    ```
 
 ## Rule Discovery and Autonomy

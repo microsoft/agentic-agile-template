@@ -15,8 +15,11 @@
    from a successful default-branch build.
 5. In an isolated test PR, exercise a success, each script failing and a missing
    script. Verify that all jobs in `Validate` run and failures block validation.
-   Confirm each job logs the PR source-head SHA (not the synthetic merge SHA).
-   Restore the scripts, rerun and record the exact-revision run URL.
+   Confirm each job logs the triggering revision from `Build.SourceVersion`.
+   Require that revision to be the provider's current merge result, or require
+   the source branch to be up-to-date before merge. Do not replace the pipeline
+   revision with `System.PullRequest.SourceCommitId`. Restore the scripts, rerun
+   and record the exact-revision run URL.
 
 ## Review Cycle
 

@@ -107,7 +107,11 @@ After this dialogue, agents reading the repository enter configured state and go
 
 > **Issues first:** Capture every work request in the selected tracker before implementation begins; GitHub Issues is the default. Include the originating human prompt in the story's "Originating Prompt" section so it's available for retrospectives. Other trackers use their [story adapter](platform-adapters/issue-trackers/) rather than creating duplicate GitHub issues.
 
-Use `.github/ISSUE_TEMPLATE/agentic-story.md` for GitHub, or the selected tracker's adapter, to create your first stories:
+Use the story template for the tracker selected during onboarding: use
+`.github/ISSUE_TEMPLATE/agentic-story.md` only for GitHub Issues; for Jira,
+Linear, or Azure DevOps, use the corresponding adapter under
+`platform-adapters/issue-trackers/`. Do not create duplicate GitHub issues when
+another tracker is selected.
 
 1. **Define an epic** — a feature too large for a single story.
 2. **Decompose it** — break it into stories with explicit file ownership. See [`docs/epic-decomposition-example.md`](docs/epic-decomposition-example.md) for a worked example.

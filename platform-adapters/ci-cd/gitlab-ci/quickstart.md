@@ -11,9 +11,13 @@
 4. Open an isolated MR. Confirm all three jobs run and test each script failing
    and one script missing. Also verify a default-branch push produces a pipeline;
    a feature-branch push without an MR intentionally does not.
-5. Restore the scripts and record a successful run on the proposed revision.
-   Have a maintainer require a successful pipeline before merge. Confirm fork
-   settings before allowing any contributor code to run in the parent project.
+5. Restore the scripts and record a successful run. On GitLab Premium or
+   Ultimate, enable merged results pipelines (or merge trains) and verify that
+   the required pipeline tests the current target branch together with the MR.
+   If unavailable, have a maintainer require the source branch to be up-to-date
+   before merge. A conflict fallback to a standard MR pipeline is not a
+   merge-result check. Confirm fork settings before allowing contributor code
+   to run in the parent project.
 
 ## Review Cycle
 

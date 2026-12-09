@@ -731,7 +731,9 @@ class GitRepository:
                 "Canonical empty Git attribute tree is unavailable"
             )
 
-    def _git_command(self, *arguments: str) -> list[str]:
+    def _git_command(
+        self, *arguments: str, core_autocrlf: str = "false"
+    ) -> list[str]:
         if arguments and arguments[0] in {"diff", "diff-tree", "log", "show", "status"}:
             # Override arbitrary per-module rules, including .gitmodules settings.
             arguments = (arguments[0], "--ignore-submodules=none", *arguments[1:])
@@ -744,7 +746,7 @@ class GitRepository:
             "-c",
             "core.fsmonitor=false",
             "-c",
-            "core.autocrlf=false",
+            f"core.autocrlf={core_autocrlf}",
             "-c",
             "safe.bareRepository=explicit",
             "-c",
@@ -869,12 +871,14 @@ class GitRepository:
         input_bytes: Optional[bytes] = None,
         check: bool = True,
         timeout: int = 120,
+        cwd: Optional[Path] = None,
+        core_autocrlf: str = "false",
     ) -> bytes:
         self._assert_no_local_attributes()
         try:
             result = subprocess.run(
-                self._git_command(*arguments),
-                cwd=self.path,
+                self._git_command(*arguments, core_autocrlf=core_autocrlf),
+                cwd=self.path if cwd is None else cwd,
                 env=self.environment,
                 input=input_bytes,
                 stdout=subprocess.PIPE,
@@ -892,6 +896,132 @@ class GitRepository:
         if not check:
             return result.returncode.to_bytes(4, "big", signed=True) + result.stdout
         return result.stdout
+
+    def _local_core_autocrlf(self, cwd: Path) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "config", "--local", "--get", "core.autocrlf"],
+                cwd=cwd,
+                env=self.environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ForensicIngestError(
+                f"Cannot read repository-local core.autocrlf: {redact(exc)}"
+            ) from exc
+        if result.returncode == 1:
+            return "false"
+        if result.returncode:
+            diagnostic = result.stderr.decode("utf-8", errors="replace")
+            raise ForensicIngestError(
+                "Cannot read repository-local core.autocrlf: "
+                f"{redact(diagnostic or result.returncode)}"
+            )
+        value = result.stdout.decode("utf-8", errors="replace").strip().lower()
+        if value in {"true", "yes", "on", "1"}:
+            return "true"
+        if value in {"false", "no", "off", "0", ""}:
+            return "false"
+        if value == "input":
+            return "input"
+        raise ForensicIngestError(
+            "Repository-local core.autocrlf has an unsupported value"
+        )
+
+    def _worktree_content_fingerprint(
+        self, cwd: Path, visited: set[Path]
+    ) -> bytes:
+        cwd = cwd.resolve()
+        if cwd in visited:
+            return b""
+        visited.add(cwd)
+        autocrlf = self._local_core_autocrlf(cwd)
+        digest = hashlib.sha256()
+        digest.update(
+            self.run_bytes(
+                "diff",
+                "--binary",
+                "HEAD",
+                cwd=cwd,
+                core_autocrlf=autocrlf,
+            )
+        )
+        untracked = self.run_bytes(
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        for encoded_path in sorted(path for path in untracked.split(b"\0") if path):
+            path = cwd / os.fsdecode(encoded_path)
+            digest.update(b"\0untracked\0" + encoded_path + b"\0")
+            try:
+                metadata = path.lstat()
+                digest.update(metadata.st_mode.to_bytes(8, "big"))
+                if stat.S_ISREG(metadata.st_mode):
+                    with path.open("rb") as stream:
+                        while chunk := stream.read(1024 * 1024):
+                            digest.update(chunk)
+                elif stat.S_ISLNK(metadata.st_mode):
+                    digest.update(os.fsencode(os.readlink(path)))
+                else:
+                    raise ForensicIngestError(
+                        "Cannot fingerprint untracked non-file path: "
+                        f"{redact(path)}"
+                    )
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot fingerprint untracked path "
+                    f"{redact(path)}: {redact(exc)}"
+                ) from exc
+
+        index_entries = self.run_bytes(
+            "ls-files",
+            "--stage",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        for entry in index_entries.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, encoded_path = entry.partition(b"\t")
+            if not separator:
+                raise ForensicIngestError("Malformed Git index entry during worktree check")
+            if header.split(b" ", 1)[0] != b"160000":
+                continue
+            submodule_path = cwd / os.fsdecode(encoded_path)
+            if not submodule_path.exists():
+                continue
+            if submodule_path.is_symlink() or not submodule_path.is_dir():
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            if not (submodule_path / ".git").exists():
+                try:
+                    next(submodule_path.iterdir())
+                except StopIteration:
+                    continue
+                except OSError as exc:
+                    raise ForensicIngestError(
+                        "Cannot inspect populated submodule worktree "
+                        f"{redact(submodule_path)}: {redact(exc)}"
+                    ) from exc
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            digest.update(b"\0submodule\0" + encoded_path + b"\0")
+            digest.update(
+                self._worktree_content_fingerprint(submodule_path, visited)
+            )
+        return digest.digest()
 
     def run(self, *arguments: str, **kwargs: Any) -> str:
         return self.run_bytes(*arguments, **kwargs).decode(
@@ -927,16 +1057,24 @@ class GitRepository:
         return result.returncode == 0
 
     def guard(self) -> dict[str, str]:
+        autocrlf = self._local_core_autocrlf(self.path)
+        worktree = hashlib.sha256()
+        worktree.update(
+            self.run_bytes(
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                core_autocrlf=autocrlf,
+            )
+        )
+        worktree.update(self._worktree_content_fingerprint(self.path, set()))
         return {
             "head": self.run("rev-parse", "HEAD").strip(),
             "refs_sha256": hashlib.sha256(
                 self.run_bytes("for-each-ref", "--format=%(refname) %(objectname)")
             ).hexdigest(),
-            "worktree_sha256": hashlib.sha256(
-                self.run_bytes(
-                    "status", "--porcelain=v1", "-z", "--untracked-files=all"
-                )
-            ).hexdigest(),
+            "worktree_sha256": worktree.hexdigest(),
         }
 
     def selected_shas(self, baseline: Optional[str], tip: str) -> list[str]:

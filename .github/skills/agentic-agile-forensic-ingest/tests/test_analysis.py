@@ -1073,9 +1073,65 @@ class AnalysisTests(unittest.TestCase):
                     )
                     before = repository.guard()
                     fixture.write("module/README.md", "concurrent worktree change\n")
-                    self.assertNotEqual(before, repository.guard())
+                    after_first_change = repository.guard()
+                    self.assertNotEqual(before, after_first_change)
+                    fixture.write(
+                        "module/README.md",
+                        "a second concurrent worktree change\n",
+                    )
+                    self.assertNotEqual(
+                        after_first_change,
+                        repository.guard(),
+                        "A second edit to an already-dirty submodule file must change the guard",
+                    )
                 finally:
                     fixture.close()
+
+    def test_guard_detects_content_changes_in_untracked_files(self) -> None:
+        self.fixture.create_divergence()
+        repository = GitRepository(self.fixture.repo)
+        path = self.fixture.repo / "notes.txt"
+        path.write_bytes(b"first untracked version\n")
+        after_first_change = repository.guard()
+        path.write_bytes(b"second untracked version\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "Untracked file contents must be included in the worktree guard",
+        )
+
+    def test_guard_detects_content_changes_in_untracked_submodule_files(self) -> None:
+        self.fixture.create_submodule_divergence()
+        repository = GitRepository(self.fixture.repo)
+        path = self.fixture.repo / "module" / "notes.txt"
+        path.write_bytes(b"first untracked version\n")
+        after_first_change = repository.guard()
+        path.write_bytes(b"second untracked version\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "Untracked submodule contents must be included in the worktree guard",
+        )
+
+    def test_guard_respects_local_autocrlf_and_detects_repeated_edits(self) -> None:
+        path = self.fixture.repo / "README.md"
+        self.fixture.git("config", "core.autocrlf", "true")
+        path.write_bytes(b"line one\r\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.git("commit", "-m", "baseline")
+        self.assertEqual("", self.fixture.git("status", "--porcelain=v1"))
+
+        repository = GitRepository(self.fixture.repo)
+        clean_checkout = repository.guard()
+        path.write_bytes(b"line one\r\nline two\r\n")
+        after_first_change = repository.guard()
+        self.assertNotEqual(clean_checkout, after_first_change)
+        path.write_bytes(b"line one\r\nline two\r\nline three\r\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "A second edit must change the guard even when status remains modified",
+        )
 
     def test_source_equivalence_compares_only_divergent_history(self) -> None:
         baseline = self.fixture.commit("baseline", {"README.md": "base\n"})

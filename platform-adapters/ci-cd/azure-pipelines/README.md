@@ -18,13 +18,13 @@ Checkout does not persist credentials. Configure job authorization and fork
 build settings in the project so unreviewed code cannot access privileged
 resources. Pipeline YAML does not set project permissions.
 
-Each job checks out the source commit before running its validator. PR builds
-use `System.PullRequest.SourceCommitId` when available; otherwise GitHub PR
-validation uses the source parent of its synthetic merge commit, and Bitbucket
-Cloud uses `Build.SourceVersion`. Other PR providers without a source commit
-fail rather than assume a checkout convention. Non-PR builds use
-`Build.SourceVersion`. Full history is fetched so the GitHub fallback is
-available, and each job verifies and logs the resulting commit SHA.
+Each job validates the revision checked out for the pipeline and verifies that
+it matches `Build.SourceVersion`; it does not rewind a PR build to
+`System.PullRequest.SourceCommitId`. Azure Pipelines' GitHub PR validation uses
+the synthetic merge commit, so its checks cover the source and target together.
+For any integration that does not provide a current merge-result revision,
+require the source branch to be up-to-date before merge. Full history is fetched
+for the pipeline checkout and each job logs the validated revision.
 
 ## Trigger and Merge Policy
 
@@ -35,10 +35,11 @@ validation pipeline required. Deployment approvals belong in a separate pipeline
 
 ## Review Cycle
 
-Require the successful `Validate` stage on the exact source revision. Confirm
-the logged commit SHA matches the PR source head, record the pipeline run URL in
-the PR's Review-Cycle Log, and request one review for the complete batch. A
-human merges.
+Require the successful `Validate` stage for the current merge result, or enforce
+an up-to-date source branch before merge when the integration validates only the
+source head. Confirm the logged SHA matches the triggering revision, record the
+pipeline run URL in the PR's Review-Cycle Log, and request one review for the
+complete batch. A human merges.
 
 ## Official References
 

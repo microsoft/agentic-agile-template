@@ -24,11 +24,18 @@ with fork builds. Configure the project's trigger and fork behavior for the VCS
 integration actually in use; connecting a repository does not prove that every
 intended PR is covered. This file does not change project permissions.
 
+The starter does not itself ensure that a PR check covers the current merge
+result. For GitHub merge queues, configure the GitHub App trigger to run on
+pushes to merge-queue branches and require that check. Otherwise, require the PR
+branch to be up-to-date before merge, or configure and verify a merge-result
+pipeline for the chosen VCS integration.
+
 ## Review Cycle
 
-Have a maintainer require all three job checks before merge. Record the workflow
-URL and revision in the PR's Review-Cycle Log, then request one review per batch.
-No automatic approval or merge is performed.
+Have a maintainer require all three job checks on the current merge result, or
+require an up-to-date PR branch before merge. Record the workflow URL and tested
+revision in the PR's Review-Cycle Log, then request one review per batch. No
+automatic approval or merge is performed.
 
 ## Official Reference
 

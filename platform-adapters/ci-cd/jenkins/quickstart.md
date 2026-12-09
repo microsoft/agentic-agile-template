@@ -14,8 +14,10 @@
 5. On an isolated test branch, observe success, each gate failing and a missing
    script. Confirm Jenkins reports failure and later stages do not mask it.
    Restore the scripts and record the successful revision and build URL.
-6. Have a maintainer require the status produced by the SCM integration before
-   merge. A successful Jenkins build is not itself a repository merge policy.
+6. Configure PR discovery to validate the current merge result, or require the
+   source branch to be up-to-date before merge. Have a maintainer require that
+   status through the SCM integration; a successful Jenkins build is not itself
+   a repository merge policy.
 
 ## Review Cycle
 

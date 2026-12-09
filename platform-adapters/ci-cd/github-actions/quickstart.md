@@ -9,8 +9,9 @@
 3. If the default branch is not `main`, update the push branch filter. Add any
    project-specific toolchain setup before each gate, since jobs are independent.
 4. Open an isolated test PR. Confirm `lint`, `test` and `verify-story` all run on
-   its head. Make each gate fail in turn, then test a missing script. Each case
-   must fail, not skip or succeed.
+   GitHub's merge ref, not only the source head. If the repository uses a merge
+   queue, confirm the jobs also run for `merge_group`. Make each gate fail in
+   turn, then test a missing script; each case must fail, not skip or succeed.
 5. Restore the scripts, rerun and record the run URL. Ask a maintainer to require
    the three check contexts actually shown in that run before merge. Fork runs
    may need maintainer approval; never grant them deployment secrets.

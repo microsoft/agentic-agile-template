@@ -18,6 +18,14 @@ The workflow creates merge-request pipelines and default-branch push pipelines.
 It intentionally does not create ordinary feature-branch push pipelines, avoiding
 duplicate validation after an MR opens. Each job has a separate checkout.
 
+The YAML alone does not ensure the MR pipeline tests the merged result. On
+GitLab Premium or Ultimate, enable merged results pipelines (or merge trains) in
+project settings and require that pipeline to pass. When that feature is
+unavailable, require the source branch to be up-to-date before merge. GitLab can
+fall back to a standard MR pipeline when merge conflicts prevent a merged
+results pipeline; resolve conflicts and validate the updated result before
+merging.
+
 ## Execution Boundaries
 
 Do not attach protected variables, deployment credentials or privileged runners
@@ -27,11 +35,13 @@ project settings or mark pipeline success as an automatic merge approval.
 
 ## Review Cycle
 
-Require a passing pipeline on the MR's proposed revision through project merge
-checks. Record the pipeline URL and revision in the Review-Cycle Log; request one
-review for each validated batch. A human merges.
+Require a passing merged-results/merge-train pipeline, or require the source
+branch to be up-to-date before merge. Record the pipeline URL and tested
+revision in the Review-Cycle Log; request one review for each validated batch.
+A human merges.
 
 ## Official References
 
 - [CI/CD YAML syntax](https://docs.gitlab.com/ci/yaml/)
 - [Merge-request pipelines and forks](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/)
+- [Merged results pipelines](https://docs.gitlab.com/ci/pipelines/merged_results_pipelines/)

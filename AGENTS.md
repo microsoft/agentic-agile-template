@@ -197,7 +197,10 @@ After both commits are complete, say:
 >
 > 1. Open your platform adapter in `platform-adapters/agent-tools/<your-tool>/` and fill in any remaining placeholders (directory structure, build commands, testing strategy).
 > 2. Share that adapter file with your agent at the start of each session.
-> 3. Use `.github/ISSUE_TEMPLATE/agentic-story.md` when creating your first story — it structures scope and acceptance criteria in the format agents work best with.
+> 3. Use the story template for the issue tracker selected during onboarding:
+>    `.github/ISSUE_TEMPLATE/agentic-story.md` for GitHub Issues, or the
+>    corresponding `platform-adapters/issue-trackers/<tracker>/` adapter for
+>    Jira, Linear, or Azure DevOps.
 > 4. Review `MANIFESTO.md` with your team to align on the human-agent collaboration principles.
 >
 > From this point forward, agents reading this repository will enter **configured state** and go directly to the Quick Start path."

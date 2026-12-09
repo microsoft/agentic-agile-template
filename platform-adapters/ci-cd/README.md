@@ -36,6 +36,13 @@ for your project's stack and lock dependency versions. Choose a runner or image
 that provides that toolchain; the default templates assume Linux with Bash.
 No package installation, deployment or service provisioning is performed here.
 
+A passing source-branch run alone does not prove that the proposed merge works
+with the current target branch. Before requiring these checks, configure either
+the provider to validate the current merge result (including merge-queue
+revisions where used), or the repository to require the source branch to be
+up-to-date before merge. A stale source-head check must not satisfy the merge
+gate.
+
 **Story verification is code, not text execution.** Never fetch a story
 description, PR body, title or comment and execute it as a shell command. Review
 acceptance checks in `.ci/verify-story.sh` like any other code. Keep the originating
@@ -51,6 +58,9 @@ the scripts, rerun on the exact proposed commit, and record the run URL.
 
 Pipeline success alone does not block a merge: a maintainer must configure
 required status checks, branch/build policies or the provider's equivalent.
+Exercise a target-branch update after a successful source-head run and confirm
+that merge is blocked until the new merge result passes or the source branch is
+updated and revalidated.
 Do not mark the starter as verified until both successful and failed runs have
 been observed in the target service. Each branch in a parallel implementation
 wave gets its own validation; the pipeline does not schedule or merge waves.

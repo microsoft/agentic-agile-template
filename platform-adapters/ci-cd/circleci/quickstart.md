@@ -13,8 +13,12 @@
    the workflow for the contribution branches and PRs you intend to validate.
 5. In an isolated test PR, test success, each gate failing and a missing script.
    Restore the scripts and save the workflow URL for the exact proposed revision.
-   Have a maintainer require all three check contexts actually reported by the
-   integration, and verify fork builds receive no privileged secrets.
+   For a GitHub merge queue, configure the GitHub App trigger for pushes to
+   merge-queue branches and verify the checks run on those revisions. Otherwise,
+   have a maintainer require the PR branch to be up-to-date before merge, or
+   verify that the integration runs checks on the current merge result. Require
+   all three reported check contexts and verify fork builds receive no
+   privileged secrets.
 
 ## Review Cycle
 
