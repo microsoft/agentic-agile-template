@@ -168,7 +168,7 @@ project-root/
 
 ## Review cycle
 
-Full pattern: [docs/agentic-review-cycle.md](docs/agentic-review-cycle.md).
+Full pattern: [docs/agentic-review-cycle.md](../docs/agentic-review-cycle.md).
 
 - Fix whole classes of defect, not single instances; prefer allowlists and add a class-level regression test.
 - After any high-severity finding, review all open findings together, group by root cause, write one fix plan, then implement once.

@@ -27,7 +27,9 @@ your-repo/
 2. Replace all `[bracketed]` or commented placeholders with your project's
    purpose, architecture, conventions, tests, workflow, and safety boundaries.
 3. Keep the rule focused and remove sections that do not apply. If your team
-   uses `.cline/rules/` instead, place the same Markdown file there.
+   uses `.cline/rules/` instead, place the same Markdown file there and change
+   its review-cycle link to `../../docs/agentic-review-cycle.md`; the default
+   `.clinerules/` location uses `../docs/agentic-review-cycle.md`.
 4. Open Cline's Rules panel and verify the workspace rule is detected and
    enabled. Commit the file after review:
 
