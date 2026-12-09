@@ -1,6 +1,12 @@
 # GitHub Copilot Agent Tool Adapter
 
-This adapter provides the context file template for [GitHub Copilot](https://github.com/features/copilot). Copilot reads `.github/copilot-instructions.md` automatically in VS Code, GitHub.com, and JetBrains IDEs to apply project-specific context to all suggestions — copy the `copilot-instructions.md` template from this directory to `.github/copilot-instructions.md` in your repository, fill in the placeholders, and Copilot will use it as project context immediately. Keep the file concise: Copilot works best with focused, actionable instructions rather than exhaustive documentation.
+This adapter provides a repository-wide custom-instructions file for
+[GitHub Copilot](https://github.com/features/copilot). Copy the template to
+`.github/copilot-instructions.md` in your repository and customize it with
+project context. Which Copilot clients and features use repository instructions
+varies; check the current
+[support matrix](https://docs.github.com/en/copilot/reference/custom-instructions-support)
+before relying on a particular surface. Keep the file concise and actionable.
 
 ## Review cycle
 

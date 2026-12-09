@@ -26,7 +26,7 @@ This repository is built on the **Agentic-Agile Template** — a starter framewo
 | `LICENSE` | MIT License. |
 | `SECURITY.md` | Security policy and vulnerability reporting process. |
 | `mcp.json` | Example MCP server configuration for agent tooling. |
-| `platform-adapters/` | **Layered agent / tracker / CI-CD context.** Three sub-layers: `agent-tools/` (one adapter per AI agent), `issue-trackers/` (one per backlog system), `ci-cd/` (planned v2), plus `combos/` for pre-assembled stacks. |
+| `platform-adapters/` | **Layered agent / tracker / CI-CD context.** Three independent sub-layers: `agent-tools/`, `issue-trackers/` (GitHub, Jira, Linear, Azure DevOps), `ci-cd/` (five starter pipeline adapters), plus `combos/` for pre-assembled setup guides with explicit verification status. |
 | `docs/agent-surface-selection.md` | Guide to choosing the right agent surface for different task types. |
 | `docs/evaluation-framework.md` | Eight-dimension framework for measuring human-agent partnership effectiveness. |
 | `docs/agentic-review-cycle.md` | Tool-neutral pattern for getting a PR through repeated review in few rounds (class-level fixes, batching, stop condition, review-cycle log). |
@@ -49,7 +49,7 @@ You are an AI coding agent working within this repository. Your responsibilities
 
 In all states, apply these baseline behaviors:
 
-- **Read context first.** Locate and read your platform adapter in `platform-adapters/` before starting any task. Platform adapters contain project-specific context, coding conventions, build commands, and testing strategy.
+- **Read context first.** Locate and read your platform adapter in `platform-adapters/` before starting any task. Adapters explain the tool-specific conventions and target paths; customize their placeholders with your project's build commands, testing strategy, and other local context.
 - **Respect scope.** Implement exactly what the story or task specifies. Do not add features not in scope. Do not modify files outside your assignment without explicit instruction.
 - **Ask before assuming.** When requirements are ambiguous, ask. Never guess on incomplete specifications.
 - **Keep changes minimal.** Prefer targeted, focused changes over broad refactoring unless the spec requires it.
@@ -75,18 +75,18 @@ Before taking any action, determine which state this repository is in and follow
 
 ### State Detection
 
-Check the title of this file (the first `#` heading):
+Determine whether you are contributing to this template repository or setting up a derived project, then check the title of this file (the first `#` heading):
 
 | Condition | State | Action |
 |-----------|-------|--------|
-| Title still reads the template sentinel `[Project Name]` | **Template state** | Run the Guided Onboarding Dialogue below. Do not modify any files until the dialogue is complete. |
-| Title contains a real project name and you have a specific task | **Configured state** | Skip to Quick Start below. |
-| You are contributing to the template itself (not a derived project) | **Contributor state** | Read `CONTRIBUTING-AGENTS.md` before proceeding. |
+| You are contributing to this template repository (not setting up a derived project) | **Contributor state** | Read `CONTRIBUTING-AGENTS.md` before proceeding, regardless of the title sentinel. |
+| You are setting up a derived project and the title still reads `[Project Name]` | **Template state** | Run the Guided Onboarding Dialogue below. Do not modify any files until the dialogue is complete. |
+| The title contains a real project name and you have a specific task | **Configured state** | Skip to Quick Start below. |
 
 ### Quick Start (Configured State)
 
 1. Find your platform adapter: `platform-adapters/agent-tools/<your-tool>/`.
-2. Read the adapter completely — it contains project-specific context, build commands, and conventions.
+2. Read the adapter completely — it describes the tool-specific conventions and target paths; use the customized target file for project-specific context.
 3. Read your assigned story or task, including acceptance criteria, file scope, and constraints.
 4. Confirm you understand the scope before writing any code.
 5. Implement. Follow TDD when applicable: write a failing test first, then implement to pass.
@@ -139,7 +139,7 @@ Ask the following questions **one at a time**. Wait for each answer before askin
 
 **Input 2 — Agent tools:**
 
-> "Which AI coding agent(s) will your team use? For example: Claude Code, GitHub Copilot, Cursor, Aider, Cline, or others.
+> "Which AI coding agent(s) will your team use? For example: Claude Code, GitHub Copilot, Cursor, Aider, Cline, Windsurf / Devin Local, or others.
 >
 > I'll use this to configure the relevant platform adapters."
 

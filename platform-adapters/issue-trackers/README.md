@@ -7,8 +7,11 @@ An **issue-trackers adapter** provides story templates and backlog conventions f
 | Adapter | Tracker | Status | Template Format |
 |---------|---------|--------|-----------------|
 | [`github/`](github/) | GitHub Issues | Maintained | `.github/ISSUE_TEMPLATE/agentic-story.md` |
+| [`jira/`](jira/) | Jira | Starter; workspace verification required | Description content in `agentic-story.md` |
+| [`linear/`](linear/) | Linear | Starter; workspace verification required | Description content in `agentic-story.md` |
+| [`azure-devops/`](azure-devops/) | Azure DevOps Boards | Starter; project verification required | Work-item content in `agentic-story.md` |
 
-> Additional trackers (Azure DevOps Boards, Jira, Linear, Shortcut) are on the roadmap. To propose or contribute one, see [`../../CONTRIBUTING-AGENTS.md`](../../CONTRIBUTING-AGENTS.md) §"Adapter Anatomy" and the `new-adapter-story.md` contributor template.
+> Additional trackers, such as Shortcut, can be contributed independently. See [`../../CONTRIBUTING-AGENTS.md`](../../CONTRIBUTING-AGENTS.md) §"Adapter Anatomy" and the `new-adapter-story.md` contributor template.
 
 ## Adapter Contents
 
@@ -25,16 +28,25 @@ For trackers with rigid schemas (Jira, Azure DevOps), a mapping table showing wh
 
 ## The Agentic-Story Format
 
-Every issue-trackers adapter implements the agentic-story anatomy. The core sections are:
+Every issue-tracker adapter should preserve the story contract. The GitHub
+reference template uses these sections; tracker adapters may combine them to
+fit native fields, but must retain their intent:
 
 | Section | Purpose | Why It Matters to Agents |
 |---------|---------|--------------------------|
-| **Objective** | One-sentence goal | Agent understands intent without reading context |
-| **Scope** | Exact files to create/modify/delete | Agent knows file ownership; no sprawl |
-| **Acceptance Criteria** | Verifiable, executable checks | Agent can self-verify completion |
-| **Negative Constraints** | What NOT to do | Prevents agent overreach into adjacent files |
-| **Implementation Notes** | Hints, patterns, references | Reduces round-trips for common questions |
-| **Wave** | Parallel execution group | Orchestrator knows which stories can run concurrently |
+| **Summary** | One-sentence outcome | Agent understands the deliverable |
+| **Originating Prompt** | The actual human request or its retained source | Preserves intent and supports retrospective analysis |
+| **Context / Motivation** | Problem, users and evidence | Gives the agent relevant domain context |
+| **Scope** | Exact paths, interfaces and invariants | Bounds changes and prevents sprawl |
+| **Acceptance Criteria** | Verifiable checks and expected evidence | Agent can self-verify completion |
+| **Negative Constraints** | What must not change or be introduced | Prevents overreach into adjacent work |
+| **Dependencies** | Explicit blocking work | Makes execution order and parallelism clear |
+| **File Ownership** | Paths owned by the story | Prevents conflicting edits in a wave |
+| **Review Cycle** (optional) | Stop condition and exact-head review plan | Aligns review expectations before implementation |
+
+Implementation Notes and Wave are useful additional sections in tracker-specific
+templates; the GitHub reference template does not require them as separate
+sections.
 
 The GitHub Issues implementation of this format lives in [`.github/ISSUE_TEMPLATE/agentic-story.md`](../../.github/ISSUE_TEMPLATE/agentic-story.md) and serves as the reference implementation.
 

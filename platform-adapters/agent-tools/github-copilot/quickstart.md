@@ -44,15 +44,14 @@ git commit -m "docs: add Copilot agent context file"
 
 ---
 
-## Auto-Discovery
+## Discovery and Client Support
 
-GitHub Copilot reads `.github/copilot-instructions.md` automatically — no additional configuration required. Auto-discovery works across:
-
-- **VS Code** — Copilot Chat and inline suggestions pick up the file automatically when you open a repository
-- **GitHub.com** — Copilot on GitHub reads the file for context when you use Copilot Chat on the repository
-- **JetBrains IDEs** — Copilot plugin reads the file automatically in supported JetBrains environments
-
-The file must be at exactly `.github/copilot-instructions.md` — Copilot does not search for alternate names or locations.
+The repository-wide file path is `.github/copilot-instructions.md`. Support for
+custom instructions varies by Copilot client and feature, so do not assume that
+every surface or suggestion uses this file. Check GitHub's current
+[custom-instructions support matrix](https://docs.github.com/en/copilot/reference/custom-instructions-support)
+for the client and feature your team uses. Other instruction mechanisms may be
+available in specific clients; they are outside this adapter's target.
 
 ---
 
@@ -72,9 +71,12 @@ If your team uses more than one AI coding assistant, you can maintain parallel a
 
 | Agent Tool | File Path | Notes |
 |------------|-----------|-------|
+| Aider | `CONVENTIONS.md` | Loaded with aider configuration |
 | Claude | `CLAUDE.md` | Auto-loaded at repo root |
 | GitHub Copilot | `.github/copilot-instructions.md` | This adapter — shorter/more focused |
-| Cursor | `.cursorrules` (or `.cursor/rules/` directory of `.mdc` files) | Cursor-specific conventions; see [`platform-adapters/agent-tools/cursor/`](../cursor/) |
+| Cursor | `.cursor/rules/*.mdc` | Cursor-specific conventions; see [`platform-adapters/agent-tools/cursor/`](../cursor/) |
+| Cline | `.clinerules/*.md` | Cline workspace rules; see [`platform-adapters/agent-tools/cline/`](../cline/) |
+| Windsurf / Devin Local | `.devin/rules/*.md` | Current Devin Local rules; see [`platform-adapters/agent-tools/windsurf/`](../windsurf/) |
 | _Universal_ | `AGENTS.md` | Cross-agent canonical entry point (`agents.md` convention) |
 
 **Recommended approach:** Maintain a comprehensive `CLAUDE.md` as the source of truth, then create this shorter Copilot adapter as an abbreviated subset. Avoid duplicating content — keep one authoritative source and derive the others.

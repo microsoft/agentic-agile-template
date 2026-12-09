@@ -21,11 +21,12 @@ assignees: ''
 <!-- Explicit list of files this story will touch. This prevents overlap with parallel stories.
      Replace [layer] with one of: agent-tools, issue-trackers, ci-cd.
      Replace [tool-name] with the actual adapter directory slug.
-     Replace [target-filename] with the literal filename the agent reads in a downstream project
-     (e.g., CLAUDE.md, .cursorrules, .windsurfrules, .clinerules, CONVENTIONS.md, copilot-instructions.md). -->
+     Replace [target-path] with the exact path the agent reads in a downstream project
+     (e.g., CLAUDE.md, .cursor/rules/agentic-agile.mdc, .devin/rules/agentic-agile.md,
+     .clinerules/agentic-agile.md, CONVENTIONS.md, copilot-instructions.md). -->
 
 - `platform-adapters/[layer]/[tool-name]/README.md` — adapter overview (new file)
-- `platform-adapters/[layer]/[tool-name]/[target-filename]` — primary deliverable, named after the literal file the agent loads in downstream projects (new file)
+- `platform-adapters/[layer]/[tool-name]/[target-path]` — primary deliverable, stored at the path the agent loads in downstream projects (new file)
 - `platform-adapters/[layer]/[tool-name]/quickstart.md` — quickstart guide for adopting the adapter (new file)
 - `platform-adapters/[layer]/README.md` — update parent layer README to list the new adapter (modified file)
 
@@ -50,10 +51,10 @@ assignees: ''
 
 - [ ] Directory `platform-adapters/[layer]/[tool-name]/` exists
 - [ ] `platform-adapters/[layer]/[tool-name]/README.md` contains an overview describing when to choose this adapter and any agent-specific conventions
-- [ ] `platform-adapters/[layer]/[tool-name]/[target-filename]` exists, is named after the literal filename the agent reads in a downstream project, and contains no placeholder text
-- [ ] `platform-adapters/[layer]/[tool-name]/quickstart.md` exists and references the exact path `platform-adapters/[layer]/[tool-name]/[target-filename]`
+- [ ] `platform-adapters/[layer]/[tool-name]/[target-path]` exists, mirrors the path the agent reads in a downstream project, and contains no placeholder text
+- [ ] `platform-adapters/[layer]/[tool-name]/quickstart.md` exists and references the exact path `platform-adapters/[layer]/[tool-name]/[target-path]`
 - [ ] Parent layer `platform-adapters/[layer]/README.md` is updated to list the new adapter in its Available Adapters table
-- [ ] No placeholder text (e.g. `[tool-name]`, `[target-filename]`, `TODO`, `...`) remains in any created file
+- [ ] No placeholder text (e.g. `[tool-name]`, `[target-path]`, `TODO`, `...`) remains in any created file
 
 ## Negative Constraints
 
@@ -76,6 +77,6 @@ assignees: ''
 | File | Owner (this story) | Notes |
 |------|-------------------|-------|
 | `platform-adapters/[layer]/[tool-name]/README.md` | ✅ | New file |
-| `platform-adapters/[layer]/[tool-name]/[target-filename]` | ✅ | New file — primary adapter deliverable, named after the literal filename the agent reads |
+| `platform-adapters/[layer]/[tool-name]/[target-path]` | ✅ | New file — primary adapter deliverable, stored at the target path the agent reads |
 | `platform-adapters/[layer]/[tool-name]/quickstart.md` | ✅ | New file |
 | `platform-adapters/[layer]/README.md` | ✅ | Append-only: add new adapter entry |

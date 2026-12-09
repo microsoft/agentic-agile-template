@@ -19,7 +19,8 @@ Rename detection always uses a 50 percent similarity threshold with an
 explicit unlimited candidate count, so user or repository `diff.renameLimit`
 configuration cannot change recorded path evidence.
 
-The shared Git wrapper also pins color off, quoted path spelling, root-commit
+The shared Git wrapper disables automatic CRLF conversion, requires explicit
+access to bare repositories, and pins color off, quoted path spelling, root-commit
 patches, repository-root-relative paths, empty file-ordering rules, blank-context
 formatting and the default 512 MiB binary threshold. Submodule patches use short
 gitlink output. Diff and status commands explicitly include submodules,

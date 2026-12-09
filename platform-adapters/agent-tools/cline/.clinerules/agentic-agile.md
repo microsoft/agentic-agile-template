@@ -1,18 +1,11 @@
-# Research note: The official Cursor rules filename was verified against
-# https://docs.cursor.com/context/rules — `.cursorrules` is the established
-# legacy convention Cursor continues to support at the repository root.
-# Cursor's modern system also allows rule files under `.cursor/rules/` for
-# per-directory and multi-file rule sets. Verify the current recommendation
-# in the official documentation before deploying, as Cursor's tooling evolves.
-
 # Agent Context — [Your Project Name]
 
 ## Project Purpose
 
 <!--
   2-3 sentences describing what this project does, who it's for, and what
-  problem it solves. Helps the AI understand the domain and make
-  appropriate design decisions.
+  problem it solves. Helps Cline understand the domain and make
+  appropriate autonomous decisions.
 
   Example:
   "A REST API for inventory management used by warehouse operations teams.
@@ -53,8 +46,8 @@ project-root/
 ## Coding Conventions
 
 <!--
-  Rules the AI should follow when generating or modifying code.
-  Be explicit — the AI has no way to infer unwritten conventions.
+  Rules Cline should follow when generating or modifying code.
+  Be explicit — the agent has no way to infer unwritten conventions.
 -->
 
 - **Formatting:** [e.g., Prettier with default config; Black + isort for Python]
@@ -97,7 +90,7 @@ project-root/
 
 <!--
   Branch strategy, commit message format, PR requirements,
-  and anything the AI should know when helping with git or CI tasks.
+  and anything Cline should know when helping with git or CI tasks.
 -->
 
 - **Branches:** [e.g., `feature/<ticket>-<slug>`, `fix/<ticket>-<slug>`]
@@ -112,7 +105,7 @@ project-root/
 
 <!--
   How work should be divided when multiple agents or tasks run concurrently.
-  Prevents conflicts when AI agents work in parallel across the codebase.
+  Prevents conflicts when Cline and other agents work in parallel across the codebase.
 -->
 
 - [e.g., "Each agent works in its own git worktree — never share a working directory"]
@@ -122,10 +115,49 @@ project-root/
 
 ---
 
+## Autonomy Guidelines
+
+<!--
+  Bounds for Cline's autonomous behavior. Cline can execute commands, write files,
+  and take multi-step actions without manual approval at each step — these guidelines
+  define what it may do freely, what requires confirmation, and what is off-limits.
+
+  Example:
+  "Cline may autonomously: run tests, install dev dependencies, create and edit source files,
+  run linters and formatters, and make git commits on feature branches."
+
+  "Cline must ask before: installing new production dependencies, modifying CI/CD configuration,
+  changing environment variable definitions, or running database migrations."
+
+  "Cline must never: push directly to main or production branches, delete non-generated files
+  without confirmation, expose credentials or secrets in any file, or run commands that affect
+  production infrastructure."
+-->
+
+- **Cline may autonomously:**
+  - [e.g., "Run tests, linters, and formatters"]
+  - [e.g., "Create and edit source files within the described architecture"]
+  - [e.g., "Install dev dependencies listed in this file"]
+  - [e.g., "Make git commits on feature branches"]
+
+- **Cline must ask before:**
+  - [e.g., "Installing new production dependencies"]
+  - [e.g., "Modifying CI/CD configuration"]
+  - [e.g., "Changing environment variable definitions or `.env` files"]
+  - [e.g., "Running database migrations or schema changes"]
+
+- **Cline must never:**
+  - [e.g., "Push directly to main, master, or production branches"]
+  - [e.g., "Delete files outside generated or temporary directories without confirmation"]
+  - [e.g., "Expose secrets, credentials, or API keys in any tracked file"]
+  - [e.g., "Run commands that affect shared or production infrastructure"]
+
+---
+
 ## What Not to Do
 
 <!--
-  Explicit anti-patterns. The AI will follow these as hard rules.
+  Explicit anti-patterns. Cline will follow these as hard rules.
 -->
 
 - [e.g., "Do not use `any` type in TypeScript — use `unknown` and narrow explicitly"]
@@ -143,4 +175,4 @@ Full pattern: [docs/agentic-review-cycle.md](docs/agentic-review-cycle.md).
 - Batch fixes, run targeted tests then the full suite once, and request one exact-head review per batch.
 - Stop when the reviewer reports no high or medium findings (or only negligible ones); record remaining low items.
 - Hygiene: never merge on a human's behalf; reply to and resolve each addressed thread with the fix commit; verify the commit has only intended files.
-- Cursor: applies this file to Agent and Chat; paste review comments into Chat, or use @-mentions of the PR, so all open findings are read together.
+- Cline: reads this file each session; when handed review comments, gather all open findings first and keep auto-approve off for commit, push and merge.

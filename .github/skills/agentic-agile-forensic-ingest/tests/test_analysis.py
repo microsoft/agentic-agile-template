@@ -918,6 +918,7 @@ class AnalysisTests(unittest.TestCase):
             }
 
         canonical = {
+            "core.autocrlf": "false",
             "core.quotePath": "true",
             "core.bigFileThreshold": "512m",
             "diff.relative": "false",
@@ -944,6 +945,7 @@ class AnalysisTests(unittest.TestCase):
         ordering = self.fixture.root / "order.txt"
         ordering.write_text(f"{path}\nsrc/two.txt\n", encoding="utf-8")
         variants = (
+            {"core.autocrlf": "true"},
             {"core.quotePath": "false"},
             {"core.bigFileThreshold": "1"},
             {"diff.relative": "true"},
@@ -1766,6 +1768,9 @@ class AnalysisTests(unittest.TestCase):
 
     def test_only_allowlisted_environment_reaches_git(self) -> None:
         injected = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "safe.bareRepository",
+            "GIT_CONFIG_VALUE_0": "all",
             "GIT_EXTERNAL_DIFF": "x",
             "GIT_EXEC_PATH": "x",
             "GIT_PAGER_IN_USE": "1",
@@ -1779,6 +1784,10 @@ class AnalysisTests(unittest.TestCase):
         for key in injected:
             self.assertNotIn(key, repository.environment)
         self.assertIn("PATH", {key.upper() for key in repository.environment})
+        self.assertIn(
+            "safe.bareRepository=explicit",
+            repository._git_command("status"),
+        )
 
     def test_diff_context_overrides_are_not_inherited(self) -> None:
         baseline, source_commit, _ = self.fixture.create_divergence()

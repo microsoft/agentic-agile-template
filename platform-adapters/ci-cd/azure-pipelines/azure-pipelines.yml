@@ -1,0 +1,142 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - "*"
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Validate
+    jobs:
+      - job: lint
+        timeoutInMinutes: 60
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+          - bash: |
+              set -euo pipefail
+
+              if [[ "$BUILD_REASON" == "PullRequest" ]]; then
+                expected_sha="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-}"
+                if [[ -z "$expected_sha" ]]; then
+                  case "${BUILD_REPOSITORY_PROVIDER:-}" in
+                    GitHub|GitHubEnterprise)
+                      expected_sha="$(git rev-parse --verify 'HEAD^2^{commit}')"
+                      ;;
+                    Bitbucket)
+                      expected_sha="$BUILD_SOURCEVERSION"
+                      ;;
+                    *)
+                      printf 'No PR source commit available for repository provider: %s\n' \
+                        "${BUILD_REPOSITORY_PROVIDER:-<unset>}" >&2
+                      exit 1
+                      ;;
+                  esac
+                fi
+              else
+                expected_sha="$BUILD_SOURCEVERSION"
+              fi
+
+              git cat-file -e "${expected_sha}^{commit}"
+              git checkout --detach "$expected_sha"
+              actual_sha="$(git rev-parse --verify HEAD^{commit})"
+              if [[ "$actual_sha" != "$expected_sha" ]]; then
+                printf 'Expected source commit %s, checked out %s\n' \
+                  "$expected_sha" "$actual_sha" >&2
+                exit 1
+              fi
+              printf 'Checked out source commit: %s\n' "$actual_sha"
+            displayName: Check out exact source commit
+          - bash: bash -euo pipefail .ci/lint.sh
+            displayName: Lint
+      - job: test
+        timeoutInMinutes: 60
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+          - bash: |
+              set -euo pipefail
+
+              if [[ "$BUILD_REASON" == "PullRequest" ]]; then
+                expected_sha="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-}"
+                if [[ -z "$expected_sha" ]]; then
+                  case "${BUILD_REPOSITORY_PROVIDER:-}" in
+                    GitHub|GitHubEnterprise)
+                      expected_sha="$(git rev-parse --verify 'HEAD^2^{commit}')"
+                      ;;
+                    Bitbucket)
+                      expected_sha="$BUILD_SOURCEVERSION"
+                      ;;
+                    *)
+                      printf 'No PR source commit available for repository provider: %s\n' \
+                        "${BUILD_REPOSITORY_PROVIDER:-<unset>}" >&2
+                      exit 1
+                      ;;
+                  esac
+                fi
+              else
+                expected_sha="$BUILD_SOURCEVERSION"
+              fi
+
+              git cat-file -e "${expected_sha}^{commit}"
+              git checkout --detach "$expected_sha"
+              actual_sha="$(git rev-parse --verify HEAD^{commit})"
+              if [[ "$actual_sha" != "$expected_sha" ]]; then
+                printf 'Expected source commit %s, checked out %s\n' \
+                  "$expected_sha" "$actual_sha" >&2
+                exit 1
+              fi
+              printf 'Checked out source commit: %s\n' "$actual_sha"
+            displayName: Check out exact source commit
+          - bash: bash -euo pipefail .ci/test.sh
+            displayName: Test
+      - job: verify_story
+        timeoutInMinutes: 60
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+          - bash: |
+              set -euo pipefail
+
+              if [[ "$BUILD_REASON" == "PullRequest" ]]; then
+                expected_sha="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-}"
+                if [[ -z "$expected_sha" ]]; then
+                  case "${BUILD_REPOSITORY_PROVIDER:-}" in
+                    GitHub|GitHubEnterprise)
+                      expected_sha="$(git rev-parse --verify 'HEAD^2^{commit}')"
+                      ;;
+                    Bitbucket)
+                      expected_sha="$BUILD_SOURCEVERSION"
+                      ;;
+                    *)
+                      printf 'No PR source commit available for repository provider: %s\n' \
+                        "${BUILD_REPOSITORY_PROVIDER:-<unset>}" >&2
+                      exit 1
+                      ;;
+                  esac
+                fi
+              else
+                expected_sha="$BUILD_SOURCEVERSION"
+              fi
+
+              git cat-file -e "${expected_sha}^{commit}"
+              git checkout --detach "$expected_sha"
+              actual_sha="$(git rev-parse --verify HEAD^{commit})"
+              if [[ "$actual_sha" != "$expected_sha" ]]; then
+                printf 'Expected source commit %s, checked out %s\n' \
+                  "$expected_sha" "$actual_sha" >&2
+                exit 1
+              fi
+              printf 'Checked out source commit: %s\n' "$actual_sha"
+            displayName: Check out exact source commit
+          - bash: bash -euo pipefail .ci/verify-story.sh
+            displayName: Verify story

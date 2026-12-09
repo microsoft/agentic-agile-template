@@ -50,7 +50,7 @@ This repository uses a **three-layer adapter system** inside `platform-adapters/
 
 ### Directory Structure
 
-> **Current structure:** The tree below reflects what exists on disk. The `ci-cd/` layer is a placeholder (README only; planned for v2) and only the `github` issue-tracker adapter exists. Verify paths on disk before navigating to a specific one.
+> **Current structure:** The tree below reflects what exists on disk. New tracker and CI/CD adapters are implemented starters; their quickstarts require verification in the adopting workspace or service. Verify paths and status before navigating to a specific one.
 
 ```
 agentic-agile-template/
@@ -90,14 +90,25 @@ agentic-agile-template/
 │   │   └── aider/
 │   ├── issue-trackers/
 │   │   ├── README.md
-│   │   └── github/
+│   │   ├── github/
+│   │   ├── jira/
+│   │   ├── linear/
+│   │   └── azure-devops/
 │   ├── ci-cd/
-│   │   └── README.md                  ← placeholder (planned for v2)
+│   │   ├── README.md                  ← shared gate contract and adoption checks
+│   │   ├── github-actions/
+│   │   ├── azure-pipelines/
+│   │   ├── gitlab-ci/
+│   │   ├── jenkins/
+│   │   └── circleci/
 │   └── combos/
 │       ├── README.md                  ← combo format, status tiers, naming convention
 │       ├── github-copilot-github-github-actions.md
 │       ├── claude-github-github-actions.md
-│       └── cursor-github-github-actions.md
+│       ├── cursor-github-github-actions.md
+│       ├── github-copilot-azure-devops-azure-pipelines.md
+│       ├── claude-jira-github-actions.md
+│       └── cursor-linear-circleci.md
 └── .github/
     ├── copilot-instructions.md        ← stub pointing to the Copilot adapter
     ├── instructions/                  ← path-scoped agent instructions
@@ -118,7 +129,7 @@ agentic-agile-template/
 | Agent Tools | `platform-adapters/agent-tools/` | AI coding agent configuration (context files, MCP servers, instructions) |
 | Issue Trackers | `platform-adapters/issue-trackers/` | Story templates and backlog management per tracker |
 | CI/CD | `platform-adapters/ci-cd/` | Pipeline and workflow configurations |
-| Combos | `platform-adapters/combos/` | Pre-assembled, tested combinations of all three layers |
+| Combos | `platform-adapters/combos/` | Pre-assembled setup guides; status records actual end-to-end verification |
 
 Each layer is **independent**. An agent-tools adapter must not reference a specific issue tracker or CI/CD system — that coupling belongs in combo files. Layers compose at the combo level, not within individual adapters.
 
@@ -126,25 +137,28 @@ Each layer is **independent**. An agent-tools adapter must not reference a speci
 
 ## Adapter Anatomy
 
-Every adapter directory — regardless of layer — follows a consistent three-file structure:
+Every adapter directory follows a common three-artifact structure, with the primary file determined by its layer:
 
 ```
 platform-adapters/<layer>/<adapter-name>/
 ├── README.md            ← what this adapter is, when to use it, prerequisites
-├── <target-filename>    ← named after the actual target file in the project
-└── quickstart.md        ← where to place the file, tool-specific configuration steps
+├── <primary-artifact>   ← agent context, tracker story template, or CI/CD pipeline
+└── quickstart.md        ← setup, target path, and verification instructions
 ```
 
 ### README.md
 
 Overview of the adapter: which tool it configures, what it produces, prerequisites, and any tool-specific conventions that affect how agentic-agile stories should be written for that tool.
 
-### Target-named file
+### Target-path file
 
-The template file is **named after its target filename**, not a generic name like `context.md`. Examples:
+For agent-tools adapters, the context template is **stored at its downstream target path**, not a generic name like `context.md`. Examples:
 
 - `platform-adapters/agent-tools/claude/CLAUDE.md` — target is `CLAUDE.md` at the project root
 - `platform-adapters/agent-tools/github-copilot/copilot-instructions.md` — target is `.github/copilot-instructions.md`
+- `platform-adapters/agent-tools/cursor/.cursor/rules/agentic-agile.mdc` — target is `.cursor/rules/agentic-agile.mdc`
+- `platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md` — target is `.clinerules/agentic-agile.md`
+- `platform-adapters/agent-tools/windsurf/.devin/rules/agentic-agile.md` — target is `.devin/rules/agentic-agile.md`
 
 This naming prevents misplacement: if a file is accidentally copied without the full onboarding flow, it lands with the correct name.
 
@@ -170,9 +184,9 @@ The onboarding dialogue creates exactly two commits: first an exact copy of unmo
 
 Each adapter layer must function independently of the other two layers. An agent-tools adapter must not reference a specific issue tracker or CI/CD system. An issue-tracker adapter must not reference a specific agent tool. Cross-layer integration belongs exclusively in combo files. Breaking this invariant forces combo files to hard-code adapter internals, making future adapter updates break existing combos.
 
-### 4. README.md at every level
+### 4. README.md at every layer and adapter level
 
-Every directory under `platform-adapters/` — including each individual adapter directory — must contain a `README.md`. This invariant ensures that any agent or human can navigate to any level of the tree and immediately understand what they are looking at. A new adapter without a `README.md` is incomplete, regardless of how complete its template file and quickstart are.
+Every layer directory, adapter directory, and the combos directory under `platform-adapters/` must contain a `README.md`. Nested directories used only to reproduce an agent's target path (such as `.cursor/rules/`) do not need their own README. This invariant ensures that any agent or human can navigate to each layer or adapter and immediately understand what they are looking at. A new adapter without a `README.md` is incomplete, regardless of how complete its primary artifact and quickstart are.
 
 ### 5. Agentic-story format
 
@@ -200,7 +214,7 @@ Walk through this checklist before marking a PR ready for review:
 - [ ] Branch branched from current `main`
 - [ ] PR touches only files in scope for the issue
 - [ ] All five structural invariants verified
-- [ ] `README.md` present at every new directory level
+- [ ] `README.md` present in every new layer, adapter, or combo directory (not nested target-path directories)
 - [ ] No cross-layer dependencies introduced in adapter files
 - [ ] PR description completed using `.github/contributor-templates/CONTRIBUTOR_PR_TEMPLATE.md`
 - [ ] Issue number referenced in PR description
@@ -209,7 +223,7 @@ Walk through this checklist before marking a PR ready for review:
 
 ## Adding a New Agent Tool Adapter
 
-1. **Open an issue** using `.github/contributor-templates/new-adapter-story.md`. Define the agent tool, the target filename it reads, and the file's expected location in a project.
+1. **Open an issue** using `.github/contributor-templates/new-adapter-story.md`. Define the agent tool, the exact target path it reads, and the file's expected location in a project.
 
 2. **Create the adapter directory:**
    ```
@@ -218,7 +232,7 @@ Walk through this checklist before marking a PR ready for review:
 
 3. **Add `README.md`.** Include: which agent this adapter configures, prerequisites, what the adapter produces, and any agent-specific conventions that affect how agentic-agile stories should be structured for this tool.
 
-4. **Add the target-named file.** Name it after the filename the agent reads in a real project (e.g., if the agent reads `.windsurfrules`, name the file `windsurfrules` or `.windsurfrules` as appropriate). The file should contain the agent context template — instructions that tell the agent about the agentic-agile workflow, story anatomy, and project conventions.
+4. **Add the target-path file.** Mirror the path the agent reads in a real project (for example, `.cursor/rules/agentic-agile.mdc`, `.clinerules/agentic-agile.md`, or `.devin/rules/agentic-agile.md`). The file should contain the agent context template — instructions that tell the agent about the agentic-agile workflow, story anatomy, and project conventions.
 
 5. **Add `quickstart.md`.** Document: the exact path where the file should be placed in a target project, whether the filename changes (e.g., the file is stored without a leading dot in the adapter but placed with one in the project), and any tool-specific setup steps.
 
@@ -243,7 +257,7 @@ Walk through this checklist before marking a PR ready for review:
    ```
    platform-adapters/combos/<agent-tool>-<issue-tracker>-<ci-cd>.md
    ```
-   Use the layer slugs from each adapter directory name (e.g., `github-copilot`, `claude`, `cursor` for `<agent-tool>`; `github` for `<issue-tracker>`). The ci-cd layer is planned for v2 — until those adapters ship, use the forward-looking slug `github-actions` (matching the currently-shipped Stubs) or `none` for combos that are intentionally CI/CD-agnostic; see `platform-adapters/combos/README.md` for the authoritative naming guidance.
+   Use actual layer slugs from the adapter directories (e.g., `github-copilot`, `claude`, `cursor`; `github`, `jira`, `linear`, `azure-devops`; `github-actions`, `azure-pipelines`, `gitlab-ci`, `jenkins`, `circleci`). Use `none` only for a combo that intentionally omits CI/CD and documents that choice. See `platform-adapters/combos/README.md` for the authoritative naming guidance.
 
 4. **Create the combo file** following the structure defined in `platform-adapters/combos/README.md`. Set status to **Stub** initially.
 
@@ -285,8 +299,8 @@ Use conventional commits with the types defined in [`STYLE.md`](STYLE.md#3-commi
 ```
 feat: add windsurf agent-tool adapter
 
-Adds three-file adapter for Windsurf (Codeium) under platform-adapters/agent-tools/windsurf/.
-Target file is .windsurfrules. Verified against Windsurf v1.2 on macOS.
+Adds the three-file Windsurf adapter under platform-adapters/agent-tools/windsurf/.
+Target path is `.devin/rules/agentic-agile.md` for current Devin Local; legacy Windsurf paths are documented in its quickstart.
 Closes #42.
 ```
 

@@ -39,7 +39,7 @@ Closes #
 
 <!-- Confirm each item applies to your changes. -->
 
-- [ ] All required adapter files are present (README.md, target-named template file, quickstart.md)
+- [ ] All required adapter files are present (README.md, target-path template file, quickstart.md)
 - [ ] No placeholder text remains (no `TODO`, `FIXME`, `YOUR_NAME`, `<fill in>`, etc.)
 - [ ] All referenced paths exist in the repository
 - [ ] Markdown renders correctly (headings, lists, code blocks)
