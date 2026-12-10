@@ -35,10 +35,12 @@ framed non-ignored untracked files and populated submodule worktrees, so
 line-ending-only edits to already-dirty files remain observable. Before parent
 status or diff commands run, it uses index-only enumeration to recursively
 reject local `info/attributes` files in populated submodules; external
-diff/textconv helpers are disabled. Unsupported tracked or untracked non-file
-paths fail closed. An untracked nested Git repository must be moved outside the
-worktree, added as a submodule, or intentionally ignored only when it is outside
-the evidence scope.
+diff/textconv helpers are disabled. Regular tracked and untracked files are
+opened component-by-component without following links and verified as regular
+files before bounded reads; a path replaced by a symlink or special file fails
+closed. Unsupported tracked or untracked non-file paths fail closed. An
+untracked nested Git repository must be moved outside the worktree, added as a
+submodule, or intentionally ignored only when it is outside the evidence scope.
 
 All Git extraction and validation commands pin the Myers diff algorithm,
 disable the indent heuristic, pin default `a/` and `b/` diff prefixes, ignore

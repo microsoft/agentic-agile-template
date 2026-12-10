@@ -20,7 +20,7 @@ import tempfile
 import time
 import unicodedata
 from string import Template
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
+from typing import Any, BinaryIO, Callable, Iterable, Iterator, Mapping, Optional
 from uuid import UUID
 
 
@@ -1126,6 +1126,336 @@ class GitRepository:
                 f"Cannot inspect tracked path {redact(path)}: {redact(exc)}"
             ) from exc
 
+    @contextmanager
+    def _open_regular_file(
+        self,
+        path: Path,
+        cwd: Path,
+        expected_metadata: os.stat_result,
+    ) -> Iterator[BinaryIO]:
+        descriptor = self._open_regular_file_fd(path, cwd)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = -1
+            with stream:
+                before = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or (
+                        before.st_dev,
+                        before.st_ino,
+                        before.st_mode,
+                    )
+                    != (
+                        expected_metadata.st_dev,
+                        expected_metadata.st_ino,
+                        expected_metadata.st_mode,
+                    )
+                ):
+                    raise ForensicIngestError(
+                        "Worktree file changed while opening: "
+                        f"{redact(path)}"
+                    )
+                yield stream
+                after = os.fstat(stream.fileno())
+                if (
+                    before.st_dev,
+                    before.st_ino,
+                    before.st_mode,
+                    before.st_size,
+                    before.st_mtime_ns,
+                    before.st_ctime_ns,
+                ) != (
+                    after.st_dev,
+                    after.st_ino,
+                    after.st_mode,
+                    after.st_size,
+                    after.st_mtime_ns,
+                    after.st_ctime_ns,
+                ):
+                    raise ForensicIngestError(
+                        "Worktree file changed while fingerprinting: "
+                        f"{redact(path)}"
+                    )
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    def _open_regular_file_fd(self, path: Path, cwd: Path) -> int:
+        try:
+            components = path.relative_to(cwd).parts
+            if not components:
+                raise ForensicIngestError(
+                    f"Cannot fingerprint worktree root as a file: {redact(path)}"
+                )
+            if os.name == "nt":
+                return self._open_windows_regular_file_fd(path, cwd, components)
+            return self._open_posix_regular_file_fd(cwd, components)
+        except ForensicIngestError:
+            raise
+        except (OSError, ValueError, ctypes.ArgumentError) as exc:
+            raise ForensicIngestError(
+                f"Cannot securely open worktree file {redact(path)}: "
+                f"{redact(exc)}"
+            ) from exc
+
+    def _open_posix_regular_file_fd(
+        self,
+        cwd: Path,
+        components: tuple[str, ...],
+    ) -> int:
+        required_flags = ("O_DIRECTORY", "O_NOFOLLOW")
+        if (
+            os.open not in os.supports_dir_fd
+            or any(not hasattr(os, flag) for flag in required_flags)
+        ):
+            raise ForensicIngestError(
+                "Secure descriptor-relative file opens are unavailable"
+            )
+
+        base_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        directory_flags = (
+            base_flags | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+        directory_fd = os.open(cwd, directory_flags)
+        try:
+            for component in components[:-1]:
+                next_fd = os.open(
+                    component,
+                    directory_flags,
+                    dir_fd=directory_fd,
+                )
+                previous_fd = directory_fd
+                directory_fd = next_fd
+                os.close(previous_fd)
+            return os.open(
+                components[-1],
+                base_flags | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=directory_fd,
+            )
+        finally:
+            os.close(directory_fd)
+
+    def _open_windows_regular_file_fd(
+        self,
+        path: Path,
+        cwd: Path,
+        components: tuple[str, ...],
+    ) -> int:
+        import msvcrt
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll", winmode=0x800)
+
+        class UnicodeString(ctypes.Structure):
+            _fields_ = (
+                ("Length", wintypes.USHORT),
+                ("MaximumLength", wintypes.USHORT),
+                ("Buffer", wintypes.LPWSTR),
+            )
+
+        class ObjectAttributes(ctypes.Structure):
+            _fields_ = (
+                ("Length", wintypes.ULONG),
+                ("RootDirectory", wintypes.HANDLE),
+                ("ObjectName", ctypes.POINTER(UnicodeString)),
+                ("Attributes", wintypes.ULONG),
+                ("SecurityDescriptor", wintypes.LPVOID),
+                ("SecurityQualityOfService", wintypes.LPVOID),
+            )
+
+        class IoStatusBlock(ctypes.Structure):
+            _fields_ = (
+                ("Status", ctypes.c_void_p),
+                ("Information", ctypes.c_size_t),
+            )
+
+        class FileAttributeTagInfo(ctypes.Structure):
+            _fields_ = (
+                ("FileAttributes", wintypes.DWORD),
+                ("ReparseTag", wintypes.DWORD),
+            )
+
+        create_file = kernel32.CreateFileW
+        create_file.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        create_file.restype = wintypes.HANDLE
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = (wintypes.HANDLE,)
+        close_handle.restype = wintypes.BOOL
+        get_file_info = kernel32.GetFileInformationByHandleEx
+        get_file_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+        )
+        get_file_info.restype = wintypes.BOOL
+        nt_create_file = ntdll.NtCreateFile
+        nt_create_file.argtypes = (
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.DWORD,
+            ctypes.POINTER(ObjectAttributes),
+            ctypes.POINTER(IoStatusBlock),
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+        )
+        nt_create_file.restype = wintypes.LONG
+        nt_status_to_error = ntdll.RtlNtStatusToDosError
+        nt_status_to_error.argtypes = (wintypes.LONG,)
+        nt_status_to_error.restype = wintypes.ULONG
+
+        invalid_handle = ctypes.c_void_p(-1).value
+        share_access = 0x1 | 0x2 | 0x4
+        file_open = 1
+        open_reparse_point = 0x00200000
+        synchronous_io = 0x00000020
+        directory_file = 0x00000001
+        non_directory_file = 0x00000040
+        file_attribute_tag_info = 9
+        file_attribute_directory = 0x00000010
+        file_attribute_reparse_point = 0x00000400
+        directory_access = 0x00000001 | 0x00000020 | 0x00000080 | 0x00100000
+        file_access = 0x00000001 | 0x00000080 | 0x00100000
+
+        def handle_value(handle: wintypes.HANDLE | int) -> int | None:
+            return handle.value if isinstance(handle, ctypes.c_void_p) else handle
+
+        def close(handle: wintypes.HANDLE | int) -> None:
+            value = handle_value(handle)
+            if value not in (None, 0, -1, invalid_handle) and not close_handle(value):
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def validate_handle(
+            handle: wintypes.HANDLE | int,
+            *,
+            is_directory: bool,
+        ) -> None:
+            info = FileAttributeTagInfo()
+            if not get_file_info(
+                handle,
+                file_attribute_tag_info,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if info.FileAttributes & file_attribute_reparse_point:
+                raise ForensicIngestError(
+                    f"Cannot follow worktree reparse point: {redact(path)}"
+                )
+            if bool(info.FileAttributes & file_attribute_directory) != is_directory:
+                raise ForensicIngestError(
+                    f"Worktree path changed type while opening: {redact(path)}"
+                )
+
+        def open_relative(
+            parent: wintypes.HANDLE | int,
+            component: str,
+            *,
+            is_directory: bool,
+        ) -> wintypes.HANDLE:
+            name_buffer = ctypes.create_unicode_buffer(component)
+            name_length = len(component.encode("utf-16-le"))
+            name = UnicodeString(
+                name_length,
+                name_length + 2,
+                ctypes.cast(name_buffer, wintypes.LPWSTR),
+            )
+            attributes = ObjectAttributes(
+                ctypes.sizeof(ObjectAttributes),
+                parent,
+                ctypes.pointer(name),
+                0x00000040,
+                None,
+                None,
+            )
+            status_block = IoStatusBlock()
+            handle = wintypes.HANDLE()
+            create_options = (
+                synchronous_io
+                | open_reparse_point
+                | (directory_file if is_directory else non_directory_file)
+            )
+            desired_access = directory_access if is_directory else file_access
+            status = nt_create_file(
+                ctypes.byref(handle),
+                desired_access,
+                ctypes.byref(attributes),
+                ctypes.byref(status_block),
+                None,
+                0,
+                share_access,
+                file_open,
+                create_options,
+                None,
+                0,
+            )
+            if status < 0:
+                raise ctypes.WinError(nt_status_to_error(status))
+            return handle
+
+        root_access = directory_access
+        root_flags = 0x02000000 | open_reparse_point
+        directory_handle = create_file(
+            str(cwd),
+            root_access,
+            share_access,
+            None,
+            3,
+            root_flags,
+            None,
+        )
+        if handle_value(directory_handle) in (-1, invalid_handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            validate_handle(directory_handle, is_directory=True)
+            for component in components[:-1]:
+                next_handle = open_relative(
+                    directory_handle,
+                    component,
+                    is_directory=True,
+                )
+                validated = False
+                try:
+                    validate_handle(next_handle, is_directory=True)
+                    validated = True
+                finally:
+                    if not validated:
+                        close(next_handle)
+                previous_handle = directory_handle
+                directory_handle = next_handle
+                close(previous_handle)
+
+            file_handle = open_relative(
+                directory_handle,
+                components[-1],
+                is_directory=False,
+            )
+            try:
+                validate_handle(file_handle, is_directory=False)
+                descriptor = msvcrt.open_osfhandle(
+                    handle_value(file_handle),
+                    os.O_RDONLY | os.O_BINARY | getattr(os, "O_NOINHERIT", 0),
+                )
+                file_handle = 0
+                return descriptor
+            finally:
+                close(file_handle)
+        finally:
+            close(directory_handle)
+
     def _worktree_content_fingerprint(
         self, cwd: Path, visited: set[Path]
     ) -> bytes:
@@ -1183,7 +1513,7 @@ class GitRepository:
             file_digest.update(metadata.st_mode.to_bytes(8, "big"))
             try:
                 if stat.S_ISREG(metadata.st_mode):
-                    with path.open("rb") as stream:
+                    with self._open_regular_file(path, cwd, metadata) as stream:
                         while chunk := stream.read(1024 * 1024):
                             file_digest.update(chunk)
                 elif stat.S_ISLNK(metadata.st_mode):
@@ -1213,11 +1543,15 @@ class GitRepository:
         for encoded_path in sorted(path for path in untracked.split(b"\0") if path):
             path = cwd / os.fsdecode(encoded_path)
             try:
-                metadata = path.lstat()
+                metadata = self._tracked_path_metadata(path, cwd)
+                if metadata is None:
+                    raise ForensicIngestError(
+                        f"Cannot fingerprint missing untracked path: {redact(path)}"
+                    )
                 file_digest = hashlib.sha256()
                 file_digest.update(metadata.st_mode.to_bytes(8, "big"))
                 if stat.S_ISREG(metadata.st_mode):
-                    with path.open("rb") as stream:
+                    with self._open_regular_file(path, cwd, metadata) as stream:
                         while chunk := stream.read(1024 * 1024):
                             file_digest.update(chunk)
                 elif stat.S_ISLNK(metadata.st_mode):

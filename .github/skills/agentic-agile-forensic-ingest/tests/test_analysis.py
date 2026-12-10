@@ -1191,7 +1191,7 @@ class AnalysisTests(unittest.TestCase):
         tracked_path = self.fixture.repo / "nested" / "tracked.txt"
         ancestor = tracked_path.parent
         real_lstat = Path.lstat
-        real_open = Path.open
+        real_open = repository._open_regular_file_fd
 
         def fake_lstat(path: Path):
             if path == ancestor:
@@ -1200,16 +1200,127 @@ class AnalysisTests(unittest.TestCase):
                 )
             return real_lstat(path)
 
-        def reject_tracked_leaf_open(path: Path, *args: object, **kwargs: object):
+        def reject_tracked_leaf_open(path: Path, cwd: Path):
             if path == tracked_path:
                 self.fail("A tracked leaf below a symlinked ancestor was opened")
-            return real_open(path, *args, **kwargs)
+            return real_open(path, cwd)
 
         with mock.patch("forensic_ingest_lib.Path.lstat", new=fake_lstat):
-            with mock.patch(
-                "forensic_ingest_lib.Path.open",
-                new=reject_tracked_leaf_open,
+            with mock.patch.object(
+                repository,
+                "_open_regular_file_fd",
+                side_effect=reject_tracked_leaf_open,
             ):
+                repository.guard()
+
+    def test_guard_rejects_tracked_file_replaced_by_symlink_before_open(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        outside_path = self.fixture.root / "outside.txt"
+        outside_path.write_bytes(b"outside\n")
+        real_open = repository._open_regular_file_fd
+
+        def replace_then_open(path: Path, cwd: Path) -> int:
+            if path == tracked_path:
+                path.unlink()
+                try:
+                    path.symlink_to(outside_path)
+                except OSError as exc:
+                    self.skipTest(f"File symlinks are unavailable: {exc}")
+            return real_open(path, cwd)
+
+        with mock.patch.object(
+            repository,
+            "_open_regular_file_fd",
+            side_effect=replace_then_open,
+        ):
+            with self.assertRaises(ForensicIngestError):
+                repository.guard()
+
+    def test_guard_rejects_tracked_ancestor_replaced_by_symlink_before_open(
+        self,
+    ) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        parent = tracked_path.parent
+        external_directory = self.fixture.root / "external"
+        external_directory.mkdir()
+        (external_directory / "tracked.txt").write_bytes(b"outside\n")
+        real_open = repository._open_regular_file_fd
+
+        def replace_then_open(path: Path, cwd: Path) -> int:
+            if path == tracked_path:
+                parent.rename(self.fixture.repo / "nested-moved")
+                try:
+                    parent.symlink_to(
+                        external_directory,
+                        target_is_directory=True,
+                    )
+                except OSError as exc:
+                    self.skipTest(f"Directory symlinks are unavailable: {exc}")
+            return real_open(path, cwd)
+
+        with mock.patch.object(
+            repository,
+            "_open_regular_file_fd",
+            side_effect=replace_then_open,
+        ):
+            with self.assertRaises(ForensicIngestError):
+                repository.guard()
+
+    def test_guard_rejects_untracked_file_replaced_by_symlink_before_open(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        untracked_path = self.fixture.repo / "untracked.txt"
+        untracked_path.write_bytes(b"inside\n")
+        outside_path = self.fixture.root / "outside.txt"
+        outside_path.write_bytes(b"outside\n")
+        real_open = repository._open_regular_file_fd
+
+        def replace_then_open(path: Path, cwd: Path) -> int:
+            if path == untracked_path:
+                path.unlink()
+                try:
+                    path.symlink_to(outside_path)
+                except OSError as exc:
+                    self.skipTest(f"File symlinks are unavailable: {exc}")
+            return real_open(path, cwd)
+
+        with mock.patch.object(
+            repository,
+            "_open_regular_file_fd",
+            side_effect=replace_then_open,
+        ):
+            with self.assertRaises(ForensicIngestError):
+                repository.guard()
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFOs are unavailable")
+    def test_guard_rejects_file_replaced_by_fifo_without_blocking(self) -> None:
+        self.fixture.commit("baseline", {"tracked.txt": "tracked\n"})
+        repository = GitRepository(self.fixture.repo)
+        tracked_path = self.fixture.repo / "tracked.txt"
+        real_open = repository._open_regular_file_fd
+
+        def replace_then_open(path: Path, cwd: Path) -> int:
+            if path == tracked_path:
+                path.unlink()
+                os.mkfifo(path)
+            return real_open(path, cwd)
+
+        with mock.patch.object(
+            repository,
+            "_open_regular_file_fd",
+            side_effect=replace_then_open,
+        ):
+            with self.assertRaises(ForensicIngestError):
                 repository.guard()
 
     def test_submodule_preflight_does_not_follow_symlinked_ancestor(self) -> None:
