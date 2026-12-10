@@ -1029,6 +1029,69 @@ class GitRepository:
             "Repository-local core.autocrlf has an unsupported value"
         )
 
+    def _populated_submodule_worktrees(
+        self,
+        cwd: Path,
+        index_entries: bytes,
+    ) -> Iterator[tuple[bytes, Path]]:
+        for entry in index_entries.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, encoded_path = entry.partition(b"\t")
+            if not separator:
+                raise ForensicIngestError(
+                    "Malformed Git index entry during worktree check"
+                )
+            if header.split(b" ", 1)[0] != b"160000":
+                continue
+            submodule_path = cwd / os.fsdecode(encoded_path)
+            if not submodule_path.exists():
+                continue
+            if submodule_path.is_symlink() or not submodule_path.is_dir():
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            if not (submodule_path / ".git").exists():
+                try:
+                    next(submodule_path.iterdir())
+                except StopIteration:
+                    continue
+                except OSError as exc:
+                    raise ForensicIngestError(
+                        "Cannot inspect populated submodule worktree "
+                        f"{redact(submodule_path)}: {redact(exc)}"
+                    ) from exc
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            yield encoded_path, submodule_path
+
+    def _validate_submodule_attributes(
+        self,
+        cwd: Path,
+        visited: set[Path],
+    ) -> None:
+        cwd = cwd.resolve()
+        if cwd in visited:
+            return
+        visited.add(cwd)
+        autocrlf = self._local_core_autocrlf(cwd)
+        index_entries = self.run_bytes(
+            "ls-files",
+            "--stage",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        for _, submodule_path in self._populated_submodule_worktrees(
+            cwd,
+            index_entries,
+        ):
+            self._assert_no_local_attributes(submodule_path)
+            self._validate_submodule_attributes(submodule_path, visited)
+
     def _worktree_content_fingerprint(
         self, cwd: Path, visited: set[Path]
     ) -> bytes:
@@ -1046,6 +1109,7 @@ class GitRepository:
             "--no-ext-diff",
             "--no-textconv",
             "HEAD",
+            "--",
             cwd=cwd,
             core_autocrlf=autocrlf,
         )
@@ -1059,6 +1123,56 @@ class GitRepository:
             core_autocrlf=autocrlf,
         )
         digest.update(b"\0index\0" + hashlib.sha256(index_entries).digest())
+
+        tracked_paths = set()
+        for entry in index_entries.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, encoded_path = entry.partition(b"\t")
+            if not separator:
+                raise ForensicIngestError(
+                    "Malformed Git index entry during worktree check"
+                )
+            if header.split(b" ", 1)[0] != b"160000":
+                tracked_paths.add(encoded_path)
+        for encoded_path in sorted(tracked_paths):
+            path = cwd / os.fsdecode(encoded_path)
+            digest.update(b"\0tracked-content\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            try:
+                metadata = path.lstat()
+            except FileNotFoundError:
+                digest.update(b"\0missing\0")
+                continue
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot inspect tracked path "
+                    f"{redact(path)}: {redact(exc)}"
+                ) from exc
+
+            file_digest = hashlib.sha256()
+            file_digest.update(metadata.st_mode.to_bytes(8, "big"))
+            try:
+                if stat.S_ISREG(metadata.st_mode):
+                    with path.open("rb") as stream:
+                        while chunk := stream.read(1024 * 1024):
+                            file_digest.update(chunk)
+                elif stat.S_ISLNK(metadata.st_mode):
+                    file_digest.update(os.fsencode(os.readlink(path)))
+                elif stat.S_ISDIR(metadata.st_mode):
+                    file_digest.update(b"directory")
+                else:
+                    raise ForensicIngestError(
+                        "Cannot fingerprint tracked non-file path: "
+                        f"{redact(path)}"
+                    )
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot fingerprint tracked path "
+                    f"{redact(path)}: {redact(exc)}"
+                ) from exc
+            digest.update(file_digest.digest())
 
         untracked = self.run_bytes(
             "ls-files",
@@ -1104,36 +1218,10 @@ class GitRepository:
             digest.update(encoded_path)
             digest.update(file_digest.digest())
 
-        for entry in index_entries.split(b"\0"):
-            if not entry:
-                continue
-            header, separator, encoded_path = entry.partition(b"\t")
-            if not separator:
-                raise ForensicIngestError("Malformed Git index entry during worktree check")
-            if header.split(b" ", 1)[0] != b"160000":
-                continue
-            submodule_path = cwd / os.fsdecode(encoded_path)
-            if not submodule_path.exists():
-                continue
-            if submodule_path.is_symlink() or not submodule_path.is_dir():
-                raise ForensicIngestError(
-                    "Cannot inspect populated submodule worktree: "
-                    f"{redact(submodule_path)}"
-                )
-            if not (submodule_path / ".git").exists():
-                try:
-                    next(submodule_path.iterdir())
-                except StopIteration:
-                    continue
-                except OSError as exc:
-                    raise ForensicIngestError(
-                        "Cannot inspect populated submodule worktree "
-                        f"{redact(submodule_path)}: {redact(exc)}"
-                    ) from exc
-                raise ForensicIngestError(
-                    "Cannot inspect populated submodule worktree: "
-                    f"{redact(submodule_path)}"
-                )
+        for encoded_path, submodule_path in self._populated_submodule_worktrees(
+            cwd,
+            index_entries,
+        ):
             self._assert_no_local_attributes(submodule_path)
             digest.update(b"\0submodule\0")
             digest.update(len(encoded_path).to_bytes(8, "big"))
@@ -1178,6 +1266,7 @@ class GitRepository:
 
     def guard(self) -> dict[str, str]:
         autocrlf = self._local_core_autocrlf(self.path)
+        self._validate_submodule_attributes(self.path, set())
         worktree = hashlib.sha256()
         worktree.update(
             self.run_bytes(

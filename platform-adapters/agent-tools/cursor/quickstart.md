@@ -22,7 +22,12 @@ your-repo/
 
    ```bash
    mkdir -p /path/to/your-repo/.cursor/rules
-   cp platform-adapters/agent-tools/cursor/.cursor/rules/agentic-agile.mdc /path/to/your-repo/.cursor/rules/agentic-agile.mdc
+   target=/path/to/your-repo/.cursor/rules/agentic-agile.mdc
+   if [ -e "$target" ] || [ -L "$target" ]; then
+     printf 'Refusing to overwrite %s; merge existing customizations manually first.\n' "$target" >&2
+     exit 1
+   fi
+   cp platform-adapters/agent-tools/cursor/.cursor/rules/agentic-agile.mdc "$target"
    ```
 
 2. Replace every `[bracketed]` or commented placeholder with project-specific

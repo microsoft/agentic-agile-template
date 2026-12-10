@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import unittest
@@ -1129,6 +1131,33 @@ class AnalysisTests(unittest.TestCase):
         self.fixture.write("outside.txt", "after\n")
         self.assertNotEqual(before, repository.guard())
 
+    def test_guard_disambiguates_head_path_from_revision(self) -> None:
+        self.fixture.commit("baseline", {"HEAD": "before\n"})
+        self.fixture.write("HEAD", "after\n")
+        repository = GitRepository(self.fixture.repo)
+
+        repository.guard()
+
+    def test_guard_fingerprints_raw_line_endings_of_dirty_tracked_files(self) -> None:
+        path = self.fixture.repo / "README.md"
+        self.fixture.git("config", "core.autocrlf", "true")
+        path.write_bytes(b"line one\r\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.git("commit", "-m", "baseline")
+        repository = GitRepository(self.fixture.repo)
+
+        path.write_bytes(b"line one\r\nmodified\r\n")
+        first = repository.guard()
+        status = self.fixture.git("status", "--porcelain=v1")
+        path.write_bytes(b"line one\r\nmodified\n")
+
+        self.assertEqual(status, self.fixture.git("status", "--porcelain=v1"))
+        self.assertNotEqual(
+            first,
+            repository.guard(),
+            "Raw line-ending changes to an already-dirty file must change the guard",
+        )
+
     def test_guard_detects_index_changes_with_same_worktree(self) -> None:
         self.fixture.commit("baseline", {"README.md": "base\n"})
         repository = GitRepository(self.fixture.repo)
@@ -1239,22 +1268,71 @@ class AnalysisTests(unittest.TestCase):
         repository.guard()
         self.assertFalse(textconv_marker.exists())
 
-    def test_guard_rejects_submodule_local_attributes(self) -> None:
+    def test_guard_validates_submodule_attributes_before_parent_commands(self) -> None:
         self.fixture.create_submodule_divergence()
         submodule = GitRepository(self.fixture.repo / "module")
         assert submodule.local_attributes_path is not None
         submodule.local_attributes_path.parent.mkdir(parents=True, exist_ok=True)
         submodule.local_attributes_path.write_text(
-            "*.md diff=unsafe\n",
+            "*.md filter=unsafe\n",
             encoding="utf-8",
         )
-        repository = GitRepository(self.fixture.repo)
+        marker = self.fixture.root / "submodule-filter-executed"
+        script = self.fixture.root / "submodule-filter.py"
+        script.write_text(
+            "from pathlib import Path\n"
+            "import sys\n"
+            "payload = sys.stdin.buffer.read()\n"
+            "Path(sys.argv[1]).write_text('executed', encoding='utf-8')\n"
+            "sys.stdout.buffer.write(payload)\n",
+            encoding="utf-8",
+        )
+        def shell_path(path: Path) -> str:
+            return str(path).replace("\\", "/")
 
-        with self.assertRaisesRegex(
-            ForensicIngestError,
-            "Repository-local info/attributes is not allowed",
+        command = subprocess.list2cmdline(
+            [shell_path(Path(sys.executable)), shell_path(script), shell_path(marker)]
+        )
+        self.fixture.git("-C", "module", "config", "filter.unsafe.clean", command)
+        self.fixture.git("-C", "module", "config", "filter.unsafe.required", "true")
+        self.assertIn(
+            "unsafe",
+            self.fixture.git("-C", "module", "check-attr", "filter", "--", "README.md"),
+        )
+        submodule_readme = self.fixture.repo / "module" / "README.md"
+        submodule_readme.write_text(
+            "staged\n",
+            encoding="utf-8",
+        )
+        self.fixture.git("-C", "module", "add", "--renormalize", "README.md")
+        self.assertTrue(marker.exists(), "The submodule filter fixture must execute")
+        marker.unlink()
+        submodule_readme.write_text("changed\n", encoding="utf-8")
+        repository = GitRepository(self.fixture.repo)
+        parent_commands: list[str] = []
+        run_bytes = repository.run_bytes
+
+        def record_parent_commands(*arguments: str, **kwargs: object) -> bytes:
+            if arguments and arguments[0] in {"status", "diff"}:
+                parent_commands.append(arguments[0])
+            return run_bytes(*arguments, **kwargs)
+
+        with mock.patch.object(
+            repository,
+            "run_bytes",
+            side_effect=record_parent_commands,
         ):
-            repository.guard()
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "Repository-local info/attributes is not allowed",
+            ):
+                repository.guard()
+        self.assertEqual(
+            [],
+            parent_commands,
+            "Submodule attributes must be checked before parent status or diff",
+        )
+        self.assertFalse(marker.exists())
 
     def test_guard_fingerprints_shallow_submodules(self) -> None:
         self.fixture.create_submodule_divergence()
@@ -1273,6 +1351,18 @@ class AnalysisTests(unittest.TestCase):
         (submodule_path / "README.md").write_text("changed\n", encoding="utf-8")
 
         self.assertNotEqual(before, repository.guard())
+
+    def test_guard_rejects_nonempty_submodule_directory_without_gitfile(self) -> None:
+        self.fixture.create_submodule_divergence()
+        git_metadata = self.fixture.repo / "module" / ".git"
+        git_metadata.rename(self.fixture.repo / "module" / ".git-hidden")
+        repository = GitRepository(self.fixture.repo)
+
+        with self.assertRaisesRegex(
+            ForensicIngestError,
+            "Cannot inspect populated submodule worktree",
+        ):
+            repository.guard()
 
     def test_local_core_autocrlf_uses_git_boolean_parsing(self) -> None:
         self.fixture.commit("baseline", {"README.md": "base\n"})
@@ -1301,6 +1391,38 @@ class AnalysisTests(unittest.TestCase):
         repository = GitRepository(self.fixture.repo)
         self.assertEqual("true", repository._local_core_autocrlf(self.fixture.repo))
 
+    def test_local_core_autocrlf_rejects_unsupported_value(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        self.fixture.git("config", "--local", "core.autocrlf", "sometimes")
+
+        with self.assertRaisesRegex(
+            ForensicIngestError,
+            "core.autocrlf has an unsupported value",
+        ):
+            repository._local_core_autocrlf(self.fixture.repo)
+
+    def test_guard_rejects_untracked_non_file_paths(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        special_path = self.fixture.repo / "special.txt"
+        special_path.write_text("placeholder\n", encoding="utf-8")
+        repository = GitRepository(self.fixture.repo)
+        real_lstat = Path.lstat
+
+        def fake_lstat(path: Path):
+            if path == special_path:
+                return os.stat_result(
+                    (stat.S_IFIFO | 0o600, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        with mock.patch("forensic_ingest_lib.Path.lstat", new=fake_lstat):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "Cannot fingerprint untracked non-file path",
+            ):
+                repository.guard()
+
     def test_guard_rejects_untracked_nested_git_repositories(self) -> None:
         self.fixture.commit("baseline", {"README.md": "base\n"})
         self.fixture.git("init", "--quiet", "nested")
@@ -1315,6 +1437,72 @@ class AnalysisTests(unittest.TestCase):
             "Untracked nested Git repository.*move it outside",
         ):
             repository.guard()
+
+    def test_update_digest_from_git_reports_nonzero_exit(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        class FailedProcess:
+            returncode = 17
+
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                stderr = kwargs["stderr"]
+                stderr.write(b"controlled failure")
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode
+
+        with mock.patch(
+            "forensic_ingest_lib.subprocess.Popen",
+            side_effect=FailedProcess,
+        ):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "git diff exited 17: controlled failure",
+            ):
+                repository._update_digest_from_git(
+                    hashlib.sha256(),
+                    "diff",
+                    cwd=repository.path,
+                )
+
+    def test_update_digest_from_git_kills_timed_out_child(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        class TimedOutProcess:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                self.killed = False
+                self.returncode: int | None = None
+
+            def wait(self, timeout: float | None = None) -> int:
+                if not self.killed:
+                    raise subprocess.TimeoutExpired(["git", "diff"], timeout)
+                self.returncode = -9
+                return self.returncode
+
+            def poll(self) -> int | None:
+                return self.returncode
+
+            def kill(self) -> None:
+                self.killed = True
+
+        process = TimedOutProcess()
+        with mock.patch(
+            "forensic_ingest_lib.subprocess.Popen",
+            return_value=process,
+        ):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "git diff timed out",
+            ):
+                repository._update_digest_from_git(
+                    hashlib.sha256(),
+                    "diff",
+                    cwd=repository.path,
+                    timeout=0.01,
+                )
+        self.assertTrue(process.killed, "The timed-out child process must be killed")
 
     def test_guard_respects_local_autocrlf_and_detects_repeated_edits(self) -> None:
         path = self.fixture.repo / "README.md"
