@@ -2,6 +2,11 @@
 
 How to choose the right agent surface for different development tasks.
 
+The categories below are heuristics, not product guarantees. Capabilities,
+permissions, isolation and auto-discovery vary by product, version and
+configuration; verify the actual environment before assigning work or granting
+access.
+
 ## 1. Surface Taxonomy
 
 Agent-assisted development tools present themselves through several distinct surfaces, each with different strengths, constraints, and interaction models.

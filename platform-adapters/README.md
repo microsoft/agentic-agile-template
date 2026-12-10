@@ -15,19 +15,20 @@ Agentic-Agile is platform-agnostic by design. The adapter system bridges the gen
 ┌─────────────────────────────────────────────────────────────────┐
 │                 platform-adapters/combos/                       │
 │         (e.g. github-copilot-github-github-actions.md)          │
-│   Assembled, tested combination of all three layers             │
+│   Pre-assembled guides; verification status recorded per combo │
 └───────────┬─────────────────┬─────────────────────┬────────────┘
             │                 │                     │
             ▼                 ▼                     ▼
 ┌───────────────────┐ ┌───────────────────┐ ┌───────────────────┐
 │   agent-tools/    │ │  issue-trackers/  │ │     ci-cd/        │
-│                   │ │                   │ │  (planned for v2) │
+│                   │ │                   │ │                   │
 │ Claude Code       │ │ GitHub Issues     │ │                   │
-│ GitHub Copilot    │ │                   │ │                   │
-│ Cursor            │ │                   │ │                   │
-│ Windsurf          │ │                   │ │                   │
-│ Cline             │ │                   │ │                   │
-│ Aider             │ │                   │ │                   │
+│ GitHub Copilot    │ │ Jira              │ │ GitHub Actions    │
+│ Cursor            │ │ Linear            │ │ Azure Pipelines   │
+│ Windsurf /        │ │ Azure DevOps      │ │ GitLab CI/CD      │
+│ Devin Local       │ │                   │ │                   │
+│ Cline             │ │                   │ │ Jenkins           │
+│ Aider             │ │                   │ │ CircleCI          │
 └───────────────────┘ └───────────────────┘ └───────────────────┘
 ```
 
@@ -37,8 +38,8 @@ Agentic-Agile is platform-agnostic by design. The adapter system bridges the gen
 |-------|-----------|---------|
 | Agent Tools | [agent-tools/](agent-tools/) | AI coding agent configuration (context files, MCP servers, instructions) |
 | Issue Trackers | [issue-trackers/](issue-trackers/) | Story templates and backlog management per tracker |
-| CI/CD | [ci-cd/](ci-cd/) | Pipeline and workflow configurations (v2, planned) |
-| Combos | [combos/](combos/) | Pre-assembled, tested combinations of all three layers |
+| CI/CD | [ci-cd/](ci-cd/) | Five starter pipelines with fixed project-owned validation gates |
+| Combos | [combos/](combos/) | Pre-assembled setup guides with explicit verification status |
 
 ## How It Works
 
@@ -56,9 +57,11 @@ Agentic-Agile is platform-agnostic by design. The adapter system bridges the gen
 ### Adding an agent-tools adapter
 
 1. Create `platform-adapters/agent-tools/<tool-name>/` directory.
-2. Add the three required files described in [agent-tools/README.md](agent-tools/README.md): `README.md`, a target-named template file (named after the literal filename your agent reads — e.g., `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `CONVENTIONS.md`, or `copilot-instructions.md`), and `quickstart.md`.
+2. Add the three required files described in [agent-tools/README.md](agent-tools/README.md): `README.md`, a template at the target path your agent reads (e.g., `CLAUDE.md`, `.cursor/rules/agentic-agile.mdc`, `.devin/rules/agentic-agile.md`, `.clinerules/agentic-agile.md`, `CONVENTIONS.md`, or `copilot-instructions.md`), and `quickstart.md`.
 3. Update `platform-adapters/agent-tools/README.md` to list the new adapter in the Available Adapters table.
-4. Open a PR — include a working example project demonstrating the adapter.
+4. Open a PR using the contributor template. Include the files scoped by the
+   issue and the local verification evidence; link a working example project if
+   one is available.
 
 ### Adding an issue-trackers adapter
 
@@ -68,11 +71,16 @@ Agentic-Agile is platform-agnostic by design. The adapter system bridges the gen
 
 ### Adding a ci-cd adapter
 
-The ci-cd layer is planned for v2. See [ci-cd/README.md](ci-cd/README.md) for what's coming and how to contribute early designs.
+1. Create `platform-adapters/ci-cd/<system-name>/`.
+2. Add a README, target-named pipeline file and quickstart following the
+   [gate contract](ci-cd/README.md#gate-contract). Do not execute untrusted story
+   text or silently skip missing validation.
+3. Update the layer catalog and include local validation evidence. Hosted
+   positive/negative runs are required before claiming end-to-end verification.
 
 ### Adding a combo
 
-1. Verify all constituent adapters exist (agent-tools and issue-trackers — the ci-cd layer is v2/planned, so use the convention in [combos/README.md](combos/README.md) for the ci-cd segment).
+1. Verify all constituent adapters exist, or explicitly declare `none` for intentionally omitted CI/CD; see [combos/README.md](combos/README.md).
 2. Create `platform-adapters/combos/<agent-tool>-<issue-tracker>-<ci-cd>.md`.
 3. Follow the combo format and declare a status tier (Maintained, Community, or Stub).
 4. See [combos/README.md](combos/README.md) for full format and status tier definitions.
@@ -84,5 +92,8 @@ The ci-cd layer is planned for v2. See [ci-cd/README.md](ci-cd/README.md) for wh
 | [`claude-github-github-actions.md`](combos/claude-github-github-actions.md) | Claude Code | GitHub Issues | GitHub Actions | Stub |
 | [`github-copilot-github-github-actions.md`](combos/github-copilot-github-github-actions.md) | GitHub Copilot | GitHub Issues | GitHub Actions | Stub |
 | [`cursor-github-github-actions.md`](combos/cursor-github-github-actions.md) | Cursor | GitHub Issues | GitHub Actions | Stub |
+| [`github-copilot-azure-devops-azure-pipelines.md`](combos/github-copilot-azure-devops-azure-pipelines.md) | GitHub Copilot | Azure DevOps Boards | Azure Pipelines | Stub |
+| [`claude-jira-github-actions.md`](combos/claude-jira-github-actions.md) | Claude Code | Jira | GitHub Actions | Stub |
+| [`cursor-linear-circleci.md`](combos/cursor-linear-circleci.md) | Cursor | Linear | CircleCI | Stub |
 
 > More combos are added as the community contributes. Check [combos/](combos/) for the current list.

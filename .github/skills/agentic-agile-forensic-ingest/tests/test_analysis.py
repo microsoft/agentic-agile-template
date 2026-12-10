@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import unittest
@@ -918,6 +920,7 @@ class AnalysisTests(unittest.TestCase):
             }
 
         canonical = {
+            "core.autocrlf": "false",
             "core.quotePath": "true",
             "core.bigFileThreshold": "512m",
             "diff.relative": "false",
@@ -944,6 +947,7 @@ class AnalysisTests(unittest.TestCase):
         ordering = self.fixture.root / "order.txt"
         ordering.write_text(f"{path}\nsrc/two.txt\n", encoding="utf-8")
         variants = (
+            {"core.autocrlf": "true"},
             {"core.quotePath": "false"},
             {"core.bigFileThreshold": "1"},
             {"diff.relative": "true"},
@@ -1071,9 +1075,570 @@ class AnalysisTests(unittest.TestCase):
                     )
                     before = repository.guard()
                     fixture.write("module/README.md", "concurrent worktree change\n")
-                    self.assertNotEqual(before, repository.guard())
+                    after_first_change = repository.guard()
+                    self.assertNotEqual(before, after_first_change)
+                    fixture.write(
+                        "module/README.md",
+                        "a second concurrent worktree change\n",
+                    )
+                    self.assertNotEqual(
+                        after_first_change,
+                        repository.guard(),
+                        "A second edit to an already-dirty submodule file must change the guard",
+                    )
                 finally:
                     fixture.close()
+
+    def test_guard_detects_content_changes_in_untracked_files(self) -> None:
+        self.fixture.create_divergence()
+        repository = GitRepository(self.fixture.repo)
+        path = self.fixture.repo / "notes.txt"
+        path.write_bytes(b"first untracked version\n")
+        after_first_change = repository.guard()
+        path.write_bytes(b"second untracked version\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "Untracked file contents must be included in the worktree guard",
+        )
+
+    def test_guard_detects_content_changes_in_untracked_submodule_files(self) -> None:
+        self.fixture.create_submodule_divergence()
+        repository = GitRepository(self.fixture.repo)
+        path = self.fixture.repo / "module" / "notes.txt"
+        path.write_bytes(b"first untracked version\n")
+        after_first_change = repository.guard()
+        path.write_bytes(b"second untracked version\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "Untracked submodule contents must be included in the worktree guard",
+        )
+
+    def test_guard_uses_worktree_root_for_subdirectory_paths(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {
+                "nested/inside.txt": "nested\n",
+                "outside.txt": "before\n",
+            },
+        )
+        repository_root = self.fixture.repo.resolve()
+        repository = GitRepository(self.fixture.repo / "nested")
+        self.assertEqual(repository_root, repository.path)
+
+        before = repository.guard()
+        self.fixture.write("outside.txt", "after\n")
+        self.assertNotEqual(before, repository.guard())
+
+    def test_guard_disambiguates_head_path_from_revision(self) -> None:
+        self.fixture.commit("baseline", {"HEAD": "before\n"})
+        self.fixture.write("HEAD", "after\n")
+        repository = GitRepository(self.fixture.repo)
+
+        repository.guard()
+
+    def test_guard_fingerprints_raw_line_endings_of_dirty_tracked_files(self) -> None:
+        path = self.fixture.repo / "README.md"
+        self.fixture.git("config", "core.autocrlf", "true")
+        path.write_bytes(b"line one\r\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.git("commit", "-m", "baseline")
+        repository = GitRepository(self.fixture.repo)
+
+        path.write_bytes(b"line one\r\nmodified\r\n")
+        first = repository.guard()
+        status = self.fixture.git("status", "--porcelain=v1")
+        path.write_bytes(b"line one\r\nmodified\n")
+
+        self.assertEqual(status, self.fixture.git("status", "--porcelain=v1"))
+        self.assertNotEqual(
+            first,
+            repository.guard(),
+            "Raw line-ending changes to an already-dirty file must change the guard",
+        )
+
+    def test_guard_handles_tracked_path_under_replaced_directory(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        before = repository.guard()
+
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        tracked_path.unlink()
+        tracked_path.parent.rmdir()
+        replacement = self.fixture.repo / "nested"
+        replacement.write_bytes(b"first replacement\n")
+
+        after_first_replacement = repository.guard()
+        replacement.write_bytes(b"second replacement\n")
+
+        self.assertNotEqual(before, after_first_replacement)
+        self.assertNotEqual(
+            after_first_replacement,
+            repository.guard(),
+            "The untracked replacement file must still be fingerprinted",
+        )
+
+    def test_guard_does_not_follow_symlinked_tracked_path_ancestor(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        ancestor = tracked_path.parent
+        real_lstat = Path.lstat
+        real_open = Path.open
+
+        def fake_lstat(path: Path):
+            if path == ancestor:
+                return os.stat_result(
+                    (stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        def reject_tracked_leaf_open(path: Path, *args: object, **kwargs: object):
+            if path == tracked_path:
+                self.fail("A tracked leaf below a symlinked ancestor was opened")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("forensic_ingest_lib.Path.lstat", new=fake_lstat):
+            with mock.patch(
+                "forensic_ingest_lib.Path.open",
+                new=reject_tracked_leaf_open,
+            ):
+                repository.guard()
+
+    def test_submodule_preflight_does_not_follow_symlinked_ancestor(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        submodule_path = self.fixture.repo / "nested" / "module"
+        ancestor = submodule_path.parent
+        index_entries = b"160000 " + b"0" * 40 + b" 0\tnested/module\0"
+        real_lstat = Path.lstat
+        real_exists = Path.exists
+        real_is_symlink = Path.is_symlink
+        real_is_dir = Path.is_dir
+
+        def fake_lstat(path: Path):
+            if path == ancestor:
+                return os.stat_result(
+                    (stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        def fake_exists(path: Path):
+            if path in {submodule_path, submodule_path / ".git"}:
+                return True
+            return real_exists(path)
+
+        def fake_is_symlink(path: Path):
+            if path == submodule_path:
+                return False
+            return real_is_symlink(path)
+
+        def fake_is_dir(path: Path):
+            if path == submodule_path:
+                return True
+            return real_is_dir(path)
+
+        with mock.patch.object(repository, "run_bytes", return_value=index_entries):
+            with mock.patch(
+                "forensic_ingest_lib.Path.lstat",
+                new=fake_lstat,
+            ):
+                with mock.patch(
+                    "forensic_ingest_lib.Path.exists",
+                    side_effect=fake_exists,
+                ) as exists:
+                    with mock.patch(
+                        "forensic_ingest_lib.Path.is_symlink",
+                        new=fake_is_symlink,
+                    ):
+                        with mock.patch(
+                            "forensic_ingest_lib.Path.is_dir",
+                            new=fake_is_dir,
+                        ):
+                            with mock.patch.object(
+                                repository,
+                                "_assert_no_local_attributes",
+                            ) as inspect_submodule:
+                                repository._validate_submodule_attributes(
+                                    self.fixture.repo,
+                                    set(),
+                                )
+
+        exists.assert_not_called()
+        inspect_submodule.assert_not_called()
+
+    def test_guard_detects_index_changes_with_same_worktree(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        self.fixture.write("README.md", "staged version one\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.write("README.md", "base\n")
+        first_index_state = repository.guard()
+
+        self.fixture.write("README.md", "staged version two\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.write("README.md", "base\n")
+        second_index_state = repository.guard()
+
+        self.assertNotEqual(
+            first_index_state,
+            second_index_state,
+            "Staged content changes must alter the mutation guard",
+        )
+
+    def test_guard_frames_each_untracked_file_content(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        first = self.fixture.repo / "first.txt"
+        second = self.fixture.repo / "second.txt"
+        first.write_bytes(b"prefix")
+        second.write_bytes(b"suffix")
+        second_header = (
+            b"\0untracked\0second.txt\0"
+            + second.stat().st_mode.to_bytes(8, "big")
+        )
+
+        first.write_bytes(b"prefix" + second_header)
+        before = repository.guard()
+
+        first.write_bytes(b"prefix")
+        second.write_bytes(second_header + b"suffix")
+        self.assertNotEqual(
+            before,
+            repository.guard(),
+            "Per-file boundaries must be represented in the fingerprint",
+        )
+
+    def test_guard_streams_tracked_patch_output(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "before\n"})
+        self.fixture.write("README.md", "after\n")
+        repository = GitRepository(self.fixture.repo)
+        real_run = subprocess.run
+
+        def reject_buffered_diff(command: list[str], *args: object, **kwargs: object):
+            if command[0] == "git" and "--binary" in command:
+                self.fail("The mutation guard must stream Git diff output")
+            return real_run(command, *args, **kwargs)
+
+        with mock.patch(
+            "forensic_ingest_lib.subprocess.run",
+            side_effect=reject_buffered_diff,
+        ):
+            repository.guard()
+
+    def test_guard_does_not_execute_external_diff_or_textconv(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {
+                ".gitattributes": "*.dat diff=unsafe\n",
+                "payload.dat": "before\n",
+            },
+        )
+        self.fixture.write("payload.dat", "after\n")
+        external_marker = self.fixture.root / "external-diff-executed"
+        textconv_marker = self.fixture.root / "textconv-executed"
+
+        def script_for(marker: Path) -> Path:
+            script = self.fixture.root / f"{marker.stem}.py"
+            script.write_text(
+                "from pathlib import Path\n"
+                "import sys\n"
+                "Path(sys.argv[1]).write_text('executed', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            return script
+
+        def shell_path(path: Path) -> str:
+            return str(path).replace("\\", "/")
+
+        external_command = subprocess.list2cmdline(
+            [
+                shell_path(Path(sys.executable)),
+                shell_path(script_for(external_marker)),
+                shell_path(external_marker),
+            ]
+        )
+        textconv_command = subprocess.list2cmdline(
+            [
+                shell_path(Path(sys.executable)),
+                shell_path(script_for(textconv_marker)),
+                shell_path(textconv_marker),
+            ]
+        )
+        self.fixture.git("config", "diff.external", external_command)
+        repository = GitRepository(self.fixture.repo)
+
+        repository.guard()
+        self.assertFalse(external_marker.exists())
+
+        self.fixture.git("config", "--unset-all", "diff.external")
+        self.fixture.git("config", "diff.unsafe.textconv", textconv_command)
+        repository.guard()
+        self.assertFalse(textconv_marker.exists())
+
+    def test_guard_validates_submodule_attributes_before_parent_commands(self) -> None:
+        self.fixture.create_submodule_divergence()
+        submodule = GitRepository(self.fixture.repo / "module")
+        assert submodule.local_attributes_path is not None
+        submodule.local_attributes_path.parent.mkdir(parents=True, exist_ok=True)
+        submodule.local_attributes_path.write_text(
+            "*.md filter=unsafe\n",
+            encoding="utf-8",
+        )
+        marker = self.fixture.root / "submodule-filter-executed"
+        script = self.fixture.root / "submodule-filter.py"
+        script.write_text(
+            "from pathlib import Path\n"
+            "import sys\n"
+            "payload = sys.stdin.buffer.read()\n"
+            "Path(sys.argv[1]).write_text('executed', encoding='utf-8')\n"
+            "sys.stdout.buffer.write(payload)\n",
+            encoding="utf-8",
+        )
+        def shell_path(path: Path) -> str:
+            return str(path).replace("\\", "/")
+
+        command = subprocess.list2cmdline(
+            [shell_path(Path(sys.executable)), shell_path(script), shell_path(marker)]
+        )
+        self.fixture.git("-C", "module", "config", "filter.unsafe.clean", command)
+        self.fixture.git("-C", "module", "config", "filter.unsafe.required", "true")
+        self.assertIn(
+            "unsafe",
+            self.fixture.git("-C", "module", "check-attr", "filter", "--", "README.md"),
+        )
+        submodule_readme = self.fixture.repo / "module" / "README.md"
+        submodule_readme.write_text(
+            "staged\n",
+            encoding="utf-8",
+        )
+        self.fixture.git("-C", "module", "add", "--renormalize", "README.md")
+        self.assertTrue(marker.exists(), "The submodule filter fixture must execute")
+        marker.unlink()
+        submodule_readme.write_text("changed\n", encoding="utf-8")
+        repository = GitRepository(self.fixture.repo)
+        parent_commands: list[str] = []
+        run_bytes = repository.run_bytes
+
+        def record_parent_commands(*arguments: str, **kwargs: object) -> bytes:
+            if arguments and arguments[0] in {"status", "diff"}:
+                parent_commands.append(arguments[0])
+            return run_bytes(*arguments, **kwargs)
+
+        with mock.patch.object(
+            repository,
+            "run_bytes",
+            side_effect=record_parent_commands,
+        ):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "Repository-local info/attributes is not allowed",
+            ):
+                repository.guard()
+        self.assertEqual(
+            [],
+            parent_commands,
+            "Submodule attributes must be checked before parent status or diff",
+        )
+        self.assertFalse(marker.exists())
+
+    def test_guard_fingerprints_shallow_submodules(self) -> None:
+        self.fixture.create_submodule_divergence()
+        repository = GitRepository(self.fixture.repo)
+        submodule_path = self.fixture.repo / "module"
+        shallow_commit = repository.run(
+            "rev-parse",
+            "HEAD",
+            cwd=submodule_path,
+        ).strip()
+        shallow_path = repository._git_path("shallow", cwd=submodule_path)
+        shallow_path.parent.mkdir(parents=True, exist_ok=True)
+        shallow_path.write_text(f"{shallow_commit}\n", encoding="utf-8")
+
+        before = repository.guard()
+        (submodule_path / "README.md").write_text("changed\n", encoding="utf-8")
+
+        self.assertNotEqual(before, repository.guard())
+
+    def test_guard_rejects_nonempty_submodule_directory_without_gitfile(self) -> None:
+        self.fixture.create_submodule_divergence()
+        git_metadata = self.fixture.repo / "module" / ".git"
+        git_metadata.rename(self.fixture.repo / "module" / ".git-hidden")
+        repository = GitRepository(self.fixture.repo)
+
+        with self.assertRaisesRegex(
+            ForensicIngestError,
+            "Cannot inspect populated submodule worktree",
+        ):
+            repository.guard()
+
+    def test_local_core_autocrlf_uses_git_boolean_parsing(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+
+        for value, expected in (("2", "true"), ("false", "false"), ("input", "input")):
+            with self.subTest(value=value):
+                self.fixture.git(
+                    "config",
+                    "--local",
+                    "--replace-all",
+                    "core.autocrlf",
+                    value,
+                )
+                repository = GitRepository(self.fixture.repo)
+                self.assertEqual(
+                    expected,
+                    repository._local_core_autocrlf(self.fixture.repo),
+                )
+
+        self.fixture.git("config", "--local", "--unset-all", "core.autocrlf")
+        with (self.fixture.repo / ".git" / "config").open(
+            "a",
+            encoding="utf-8",
+        ) as stream:
+            stream.write("\n[core]\n\tautocrlf\n")
+        repository = GitRepository(self.fixture.repo)
+        self.assertEqual("true", repository._local_core_autocrlf(self.fixture.repo))
+
+    def test_local_core_autocrlf_rejects_unsupported_value(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        self.fixture.git("config", "--local", "core.autocrlf", "sometimes")
+
+        with self.assertRaisesRegex(
+            ForensicIngestError,
+            "core.autocrlf has an unsupported value",
+        ):
+            repository._local_core_autocrlf(self.fixture.repo)
+
+    def test_guard_rejects_untracked_non_file_paths(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        special_path = self.fixture.repo / "special.txt"
+        special_path.write_text("placeholder\n", encoding="utf-8")
+        repository = GitRepository(self.fixture.repo)
+        real_lstat = Path.lstat
+
+        def fake_lstat(path: Path):
+            if path == special_path:
+                return os.stat_result(
+                    (stat.S_IFIFO | 0o600, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        with mock.patch("forensic_ingest_lib.Path.lstat", new=fake_lstat):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "Cannot fingerprint untracked non-file path",
+            ):
+                repository.guard()
+
+    def test_guard_rejects_untracked_nested_git_repositories(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        self.fixture.git("init", "--quiet", "nested")
+        (self.fixture.repo / "nested" / "README.md").write_text(
+            "nested repository\n",
+            encoding="utf-8",
+        )
+        repository = GitRepository(self.fixture.repo)
+
+        with self.assertRaisesRegex(
+            ForensicIngestError,
+            "Untracked nested Git repository.*move it outside",
+        ):
+            repository.guard()
+
+    def test_update_digest_from_git_reports_nonzero_exit(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        class FailedProcess:
+            returncode = 17
+
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                stderr = kwargs["stderr"]
+                stderr.write(b"controlled failure")
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode
+
+        with mock.patch(
+            "forensic_ingest_lib.subprocess.Popen",
+            side_effect=FailedProcess,
+        ):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "git diff exited 17: controlled failure",
+            ):
+                repository._update_digest_from_git(
+                    hashlib.sha256(),
+                    "diff",
+                    cwd=repository.path,
+                )
+
+    def test_update_digest_from_git_kills_timed_out_child(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        class TimedOutProcess:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                self.killed = False
+                self.returncode: int | None = None
+
+            def wait(self, timeout: float | None = None) -> int:
+                if not self.killed:
+                    raise subprocess.TimeoutExpired(["git", "diff"], timeout)
+                self.returncode = -9
+                return self.returncode
+
+            def poll(self) -> int | None:
+                return self.returncode
+
+            def kill(self) -> None:
+                self.killed = True
+
+        process = TimedOutProcess()
+        with mock.patch(
+            "forensic_ingest_lib.subprocess.Popen",
+            return_value=process,
+        ):
+            with self.assertRaisesRegex(
+                ForensicIngestError,
+                "git diff timed out",
+            ):
+                repository._update_digest_from_git(
+                    hashlib.sha256(),
+                    "diff",
+                    cwd=repository.path,
+                    timeout=0.01,
+                )
+        self.assertTrue(process.killed, "The timed-out child process must be killed")
+
+    def test_guard_respects_local_autocrlf_and_detects_repeated_edits(self) -> None:
+        path = self.fixture.repo / "README.md"
+        self.fixture.git("config", "core.autocrlf", "true")
+        path.write_bytes(b"line one\r\n")
+        self.fixture.git("add", "README.md")
+        self.fixture.git("commit", "-m", "baseline")
+        self.assertEqual("", self.fixture.git("status", "--porcelain=v1"))
+
+        repository = GitRepository(self.fixture.repo)
+        clean_checkout = repository.guard()
+        path.write_bytes(b"line one\r\nline two\r\n")
+        after_first_change = repository.guard()
+        self.assertNotEqual(clean_checkout, after_first_change)
+        path.write_bytes(b"line one\r\nline two\r\nline three\r\n")
+        self.assertNotEqual(
+            after_first_change,
+            repository.guard(),
+            "A second edit must change the guard even when status remains modified",
+        )
 
     def test_source_equivalence_compares_only_divergent_history(self) -> None:
         baseline = self.fixture.commit("baseline", {"README.md": "base\n"})
@@ -1766,6 +2331,9 @@ class AnalysisTests(unittest.TestCase):
 
     def test_only_allowlisted_environment_reaches_git(self) -> None:
         injected = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "safe.bareRepository",
+            "GIT_CONFIG_VALUE_0": "all",
             "GIT_EXTERNAL_DIFF": "x",
             "GIT_EXEC_PATH": "x",
             "GIT_PAGER_IN_USE": "1",
@@ -1779,6 +2347,10 @@ class AnalysisTests(unittest.TestCase):
         for key in injected:
             self.assertNotIn(key, repository.environment)
         self.assertIn("PATH", {key.upper() for key in repository.environment})
+        self.assertIn(
+            "safe.bareRepository=explicit",
+            repository._git_command("status"),
+        )
 
     def test_diff_context_overrides_are_not_inherited(self) -> None:
         baseline, source_commit, _ = self.fixture.create_divergence()

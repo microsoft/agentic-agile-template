@@ -1,24 +1,30 @@
 # Combo: Cursor + GitHub Issues + GitHub Actions
 
-**Stack:** [Cursor](../agent-tools/cursor) · [GitHub Issues](../issue-trackers/github) · [GitHub Actions](../ci-cd)
+**Stack:** [Cursor](../agent-tools/cursor) · [GitHub Issues](../issue-trackers/github) · [GitHub Actions](../ci-cd/github-actions/)
 **Status:** Stub
 
 ## Adapters Used
 
 - **Agent Tool:** [../agent-tools/cursor](../agent-tools/cursor)
 - **Issue Tracker:** [../issue-trackers/github](../issue-trackers/github)
-- **CI/CD:** [../ci-cd](../ci-cd)
+- **CI/CD:** [GitHub Actions](../ci-cd/github-actions/)
 
 ## Quick Setup
 
 1. Follow the agent tool quickstart: [../agent-tools/cursor/quickstart.md](../agent-tools/cursor/quickstart.md)
 2. Follow the issue tracker quickstart: [../issue-trackers/github/quickstart.md](../issue-trackers/github/quickstart.md)
-3. Follow the CI/CD setup guide: [../ci-cd/README.md](../ci-cd/README.md)
+3. Follow the [GitHub Actions quickstart](../ci-cd/github-actions/quickstart.md), including the project-owned scripts and failure checks.
+4. Retain a real story, PR, proposed revision and successful/failed CI runs before claiming end-to-end verification.
 
 ## Review Cycle
 
-Pattern: [Agentic Review Cycle](../../docs/agentic-review-cycle.md). Cursor does not review PRs on GitHub itself; use the reviewer configured on the repo (for example Copilot code review or a Claude/bot review via GitHub Actions) and request it once on the exact head after pushing a validated batch. Read findings from the PR threads for that head SHA, fix them as one class-level batch in Cursor (paste the fix plan into Composer), reply to and resolve each thread with the fix commit, and record the round in the PR's review-cycle log.
+Pattern: [Agentic Review Cycle](../../docs/agentic-review-cycle.md). Cursor does
+not itself configure PR review on GitHub; use the reviewer configured for the
+repository and request it once on the exact head after a validated batch. Read
+findings from the PR threads for that head SHA, fix whole classes in the
+configured Cursor interface, reply to and resolve each thread with the fix
+commit, and record the round in the PR's review-cycle log.
 
 ## Notes
 
-Cursor is a popular choice for teams transitioning from VS Code, as it retains a familiar editor experience while adding agentic capabilities. Verify the filename convention when storing stories as issues, as Cursor resolves file references differently from terminal-based agents. The Composer feature works well with structured stories: paste the issue body directly into a Composer prompt to have Cursor implement the full story in one session.
+Use the configured Cursor interface with a structured story, and verify that its file boundaries and acceptance criteria are followed. Product capabilities and terminology can change; consult Cursor's current documentation rather than assuming a particular prompt or issue-integration feature.

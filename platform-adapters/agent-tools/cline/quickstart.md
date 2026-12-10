@@ -1,126 +1,102 @@
 # Quickstart: Cline Agent Tool Adapter
 
-> **Research note:** The official Cline rules filename was verified against
-> [https://github.com/cline/cline](https://github.com/cline/cline) and community
-> documentation. `.clinerules` is the established convention Cline uses at the
-> repository root to load project-specific rules for autonomous coding sessions.
-> Confirm the current recommendation in the official documentation before deploying,
-> as Cline's tooling evolves frequently.
-
----
+> Current Cline workspace rules are Markdown files under `.clinerules/` or
+> `.cline/rules/`. This adapter uses `.clinerules/agentic-agile.md`; see the
+> [official rules documentation](https://docs.cline.bot/customization/cline-rules)
+> for current locations and behavior.
 
 ## Target File
 
-**Path:** `.clinerules` at your repository root
+**Path:** `.clinerules/agentic-agile.md`
 
-```
+```text
 your-repo/
-└── .clinerules    ← place the template here
+└── .clinerules/
+    └── agentic-agile.md
 ```
-
----
 
 ## Setup Steps
 
-### 1. Copy the template
+1. Choose one supported target and copy the rule. The default target below
+   refuses to overwrite an existing rule and stops if `.clinerules` is a legacy
+   file:
 
-Copy `.clinerules` from this directory to your repository root:
+   ```bash
+   repo=/path/to/your-repo
+   if [ -e "$repo/.clinerules" ] && [ ! -d "$repo/.clinerules" ]; then
+     printf 'Existing .clinerules file; use the .cline/rules alternative or migrate it manually.\n' >&2
+     exit 1
+   fi
+   target="$repo/.clinerules/agentic-agile.md"
+   if [ -e "$target" ]; then
+     printf 'Target already exists; review and merge it manually before copying.\n' >&2
+     exit 1
+   fi
+   mkdir -p "$repo/.clinerules"
+   cp platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md "$target"
+   ```
 
-```bash
-cp platform-adapters/agent-tools/cline/.clinerules /path/to/your-repo/.clinerules
-```
+   If `.clinerules` is a legacy file, leave it untouched while choosing the
+   supported `.cline/rules/` alternative:
 
-### 2. Replace placeholder content
+   ```bash
+   repo=/path/to/your-repo
+   target="$repo/.cline/rules/agentic-agile.md"
+   if [ -e "$target" ]; then
+     printf 'Target already exists; review and merge it manually before copying.\n' >&2
+     exit 1
+   fi
+   mkdir -p "$repo/.cline/rules"
+   cp platform-adapters/agent-tools/cline/.clinerules/agentic-agile.md "$target"
+   ```
 
-Open `.clinerules` and replace every section marked with `[brackets]` or `<!-- comments -->`:
+2. Replace all `[bracketed]` or commented placeholders with your project's
+   purpose, architecture, conventions, tests, workflow, and safety boundaries.
+3. Keep the rule focused and remove sections that do not apply. For the
+   `.cline/rules/` target, change its review-cycle link to
+   `../../docs/agentic-review-cycle.md`; the default `.clinerules/` location
+   uses `../docs/agentic-review-cycle.md`.
+4. Open Cline's Rules panel and verify the workspace rule is detected and
+   enabled. After review, stage and commit only the target you selected:
 
-- `[Your Project Name]` → your actual project name
-- `[Describe your project here]` → 2–3 sentences about purpose, audience, and constraints
-- `[e.g., TypeScript, Python, Go]` → your primary language
-- Architecture, dependencies, structure, conventions, test setup, error handling, workflow, anti-patterns
-- Autonomy Guidelines → define what Cline may do freely, what requires confirmation, and what is off-limits
+   ```bash
+   # For the default .clinerules/ target:
+   git -C /path/to/your-repo add .clinerules/agentic-agile.md
+   git -C /path/to/your-repo commit -m "docs: add Cline workspace rule"
+   ```
 
-### 3. Fill in the Autonomy Guidelines section
+   ```bash
+   # For the .cline/rules/ alternative:
+   git -C /path/to/your-repo add .cline/rules/agentic-agile.md
+   git -C /path/to/your-repo commit -m "docs: add Cline workspace rule"
+   ```
 
-Cline operates autonomously — it can execute commands, write files, and chain multi-step actions
-without asking for approval at each step. The **Autonomy Guidelines** section is therefore
-especially important: it defines the boundaries of autonomous behavior to prevent unintended
-actions. Be explicit about:
+## Rule Discovery and Autonomy
 
-- What Cline may do freely (e.g., run tests, create files on feature branches)
-- What requires human confirmation (e.g., installing production dependencies)
-- What is never permitted (e.g., pushing to main, exposing secrets)
+Cline combines Markdown rules in `.clinerules/` and `.cline/rules/`; the Rules
+panel can enable or disable them. Cline also recognizes `AGENTS.md` and some
+other tools' rule files, but this adapter's supported target is the Cline
+workspace directory. Do not copy a rule into both directories unless you have a
+specific reason to maintain both copies.
 
-### 4. Delete sections you don't need
+Complete the **Autonomy Guidelines** section for your project. State which
+actions are allowed, which require confirmation, and which are never allowed.
+In particular, define boundaries for dependency installation, CI changes,
+credential access, file deletion, commits, pushes, and production operations.
 
-Remove sections that don't apply rather than leaving placeholders. An accurate short file
-is more useful than an inaccurate long one.
+## Multiple Agent Tools
 
-### 5. Commit the file
-
-```bash
-git add .clinerules
-git commit -m "docs: add Cline agent context file"
-```
-
----
-
-## Auto-Discovery
-
-Cline reads `.clinerules` automatically when you open a repository in VS Code — no additional
-configuration is required. When you start a Cline session in a repository, Cline will:
-
-1. Detect the repository root
-2. Load `.clinerules` if present
-3. Apply the rules to all autonomous operations and agent interactions in that session
-
-The file must be named exactly `.clinerules` and placed at the repository root for
-auto-discovery to work. No path configuration or explicit reference is needed.
-
----
-
-## Autonomy Guidelines Are Critical for Cline
-
-Unlike interactive AI assistants that ask for confirmation at each step, Cline is designed
-to operate autonomously — executing commands, writing and editing files, and chaining
-multi-step tasks with minimal interruption. This makes the **Autonomy Guidelines** section
-uniquely important in `.clinerules`:
-
-- **Without autonomy bounds**, Cline may take actions outside your intended scope
-- **With clear bounds**, Cline can work efficiently within defined limits and escalate when needed
-- Define the "free action" zone broadly enough to avoid interruptions on routine work
-- Define hard limits explicitly — Cline treats these as non-negotiable constraints
-
----
-
-## Multiple Agent Tools Compatibility
-
-If your team uses more than one AI coding assistant, you can maintain parallel adapter
-files for each:
-
-| Agent Tool     | File Path                             | Notes                                        |
-|----------------|---------------------------------------|----------------------------------------------|
-| Cline          | `.clinerules`                         | This adapter — auto-loaded at repo root      |
-| Cursor         | `.cursorrules`                        | Auto-loaded at repo root by Cursor           |
-| Claude         | `CLAUDE.md`                           | Auto-loaded at repo root by Claude Code CLI  |
-| GitHub Copilot | `.github/copilot-instructions.md`     | Copilot-specific, typically shorter          |
-| _Universal_    | `AGENTS.md`                           | Cross-agent canonical entry point (`agents.md` convention) |
-
-**Recommended approach:** Maintain a comprehensive `CLAUDE.md` as the source of truth,
-then create this `.clinerules` adapter as a Cline-specific conventions file. Add the
-Autonomy Guidelines section to `.clinerules` to bound Cline's autonomous behavior —
-this section is specific to Cline and does not need to appear in other adapters.
-
-```
-your-repo/
-├── CLAUDE.md                          # Full context (Claude adapter)
-├── .clinerules                        # Cline adapter (this file) — includes Autonomy Guidelines
-├── .cursorrules                       # Cursor adapter
-├── AGENTS.md                          # Universal cross-agent entry point
-└── .github/
-    └── copilot-instructions.md        # Copilot adapter (abbreviated subset)
-```
+| Agent Tool | Target path | Notes |
+|------------|-------------|-------|
+| Cline | `.clinerules/*.md` | This adapter |
+| Aider | `CONVENTIONS.md` | Loaded with aider configuration |
+| Cursor | `.cursor/rules/*.mdc` | Cursor Project Rules |
+| Windsurf / Devin Local | `.devin/rules/*.md` | Current Devin Local rules |
+| Claude | `CLAUDE.md` | Claude Code context |
+| GitHub Copilot | `.github/copilot-instructions.md` | Copilot-specific context |
+| Universal | `AGENTS.md` | Cross-agent entry point |
 
 ## Review Cycle
 
-The template includes a `Review cycle` section (class fixes, holistic plan, batched exact-head review, stop condition, hygiene). Full pattern: [docs/agentic-review-cycle.md](../../../docs/agentic-review-cycle.md).
+The template includes a short review-cycle section. Follow the
+[tool-neutral pattern](../../../docs/agentic-review-cycle.md).

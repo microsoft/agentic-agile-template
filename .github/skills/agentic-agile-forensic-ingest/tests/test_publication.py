@@ -36,6 +36,26 @@ from forensic_ingest_lib import (  # noqa: E402
 from test_support import GitFixture  # noqa: E402
 
 
+def use_fixture_publication_locks(
+    test_case: unittest.TestCase, fixture: GitFixture
+) -> None:
+    patches = [
+        mock.patch(
+            "forensic_ingest_lib.publication_target_lock_path",
+            side_effect=lambda key: (
+                fixture.root / "target-locks" / f"publication-{key}.lock"
+            ),
+        )
+    ]
+    if os.name == "posix":
+        patches.append(
+            mock.patch("forensic_ingest_lib._validate_publication_lock_directory")
+        )
+    for patcher in patches:
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
+
+
 def publish_github(*arguments, **options):
     options.setdefault("execute", True)
     return _publish_github(*arguments, **options)
@@ -722,21 +742,7 @@ class WindowsIsolatedLookupTests(unittest.TestCase):
 class PublicationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = GitFixture()
-        patcher = mock.patch(
-            "forensic_ingest_lib.publication_target_lock_path",
-            side_effect=lambda key: (
-                self.fixture.root / "target-locks" / f"publication-{key}.lock"
-            ),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        if os.name == "posix":
-            # FakeGitHub scenarios are separate from the real cross-UID DAC tests.
-            patcher = mock.patch(
-                "forensic_ingest_lib._validate_publication_lock_directory"
-            )
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        use_fixture_publication_locks(self, self.fixture)
         baseline = self.fixture.commit("baseline", {"README.md": "base\n"})
         self.fixture.git("switch", "-c", "source")
         self.fixture.commit("source one", {"src/one.py": "one = 1\n"})
@@ -2071,26 +2077,16 @@ class PublicationTests(unittest.TestCase):
 
 
 class GitPolicyPublicationTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.fixture = GitFixture()
-        self.addCleanup(self.fixture.close)
-        patcher = mock.patch(
-            "forensic_ingest_lib.publication_target_lock_path",
-            side_effect=lambda key: (
-                self.fixture.root / "target-locks" / f"publication-{key}.lock"
-            ),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        if os.name == "posix":
-            patcher = mock.patch(
-                "forensic_ingest_lib._validate_publication_lock_directory"
-            )
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
     def test_interrupted_publication_resumes_across_diff_configuration_changes(self) -> None:
-        fixture = self.fixture
+        fixture = GitFixture()
+        self.addCleanup(fixture.close)
+        use_fixture_publication_locks(self, fixture)
+        module = sys.modules["forensic_ingest_lib"]
+        target_key = "0" * 64
+        self.assertEqual(
+            fixture.root / "target-locks" / f"publication-{target_key}.lock",
+            module.publication_target_lock_path(target_key),
+        )
         baseline, changed, _ = fixture.create_submodule_divergence()
         config = fixture.config(baseline)
         state = fixture.state()

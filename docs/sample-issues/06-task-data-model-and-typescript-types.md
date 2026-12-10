@@ -1,10 +1,8 @@
 # [SAMPLE 1] Task data model and TypeScript types
 
 > **Sample issue** — preserved here as a worked example of the Agentic-Agile issue style.
-> This file is a verbatim snapshot of the original GitHub issue. If the live tracker issue is
-> still open at the time you are reading this, it will be closed with a pointer back to this
-> file as part of the consolidation follow-up, so the public issue tracker stays clear for real
-> backlog items.
+> This file preserves the original issue body verbatim. The source issue is closed with a
+> pointer to this snapshot, keeping the public issue tracker clear for real backlog items.
 
 ## Metadata
 

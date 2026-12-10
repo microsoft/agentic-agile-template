@@ -19,13 +19,26 @@ Rename detection always uses a 50 percent similarity threshold with an
 explicit unlimited candidate count, so user or repository `diff.renameLimit`
 configuration cannot change recorded path evidence.
 
-The shared Git wrapper also pins color off, quoted path spelling, root-commit
+Evidence extraction disables automatic CRLF conversion, requires explicit
+access to bare repositories, and pins color off, quoted path spelling, root-commit
 patches, repository-root-relative paths, empty file-ordering rules, blank-context
 formatting and the default 512 MiB binary threshold. Submodule patches use short
 gitlink output. Diff and status commands explicitly include submodules,
 overriding arbitrary per-module ignore rules from local config or `.gitmodules`.
 The skill records gitlink changes, not recursive reconstruction of submodule
-history. Mutation guards also inspect populated submodule worktree state.
+history.
+
+The mutation guard separately honors each inspected worktree's repository-local
+`core.autocrlf` value using Git's boolean parsing. It fingerprints index entries,
+status, streamed tracked-diff content, raw tracked-file bytes, individually
+framed non-ignored untracked files and populated submodule worktrees, so
+line-ending-only edits to already-dirty files remain observable. Before parent
+status or diff commands run, it uses index-only enumeration to recursively
+reject local `info/attributes` files in populated submodules; external
+diff/textconv helpers are disabled. Unsupported tracked or untracked non-file
+paths fail closed. An untracked nested Git repository must be moved outside the
+worktree, added as a submodule, or intentionally ignored only when it is outside
+the evidence scope.
 
 All Git extraction and validation commands pin the Myers diff algorithm,
 disable the indent heuristic, pin default `a/` and `b/` diff prefixes, ignore
@@ -81,12 +94,16 @@ merge commits do not acquire invented patch-equivalence evidence.
 
 ## Mutation guard
 
-Analysis, validation, and contribution recommendation capture `HEAD`, every
-ref/object pair, and the complete porcelain worktree state before reading Git
-objects. Each repeats the capture after its Git-backed work. Any difference
-fails the run; publication therefore stops before remote access when validation
-observes concurrent repository mutation. Local output is written only after the
-applicable comparison, using atomic replacement.
+Analysis, validation, and contribution recommendation capture the worktree
+root's `HEAD`, every ref/object pair, Git-visible index entries, porcelain
+status, tracked diff content, raw tracked-file bytes and non-ignored untracked
+file content before reading Git objects. They normalize nested paths to the
+worktree root, disambiguate revisions from pathspecs, and recursively validate
+populated submodule attributes before parent status/diff commands. Each
+operation repeats the capture after its Git-backed work. Any difference fails
+the run; publication therefore stops before remote access when validation
+observes concurrent repository mutation. Local output is written only after
+the applicable comparison, using atomic replacement.
 
 The Git wrapper passes only an allowlist of inherited environment variables
 (path, temp, home, and locale values); every other inherited `GIT_*` variable
