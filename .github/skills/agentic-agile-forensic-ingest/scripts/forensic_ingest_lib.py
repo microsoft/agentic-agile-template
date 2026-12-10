@@ -709,6 +709,13 @@ class GitRepository:
         self.local_history_paths: dict[str, Path] = {}
         if not (self.path / ".git").exists() and not self._is_worktree():
             raise ForensicIngestError(f"Not a Git worktree: {self.path}")
+        repository_root = self.run(
+            "rev-parse",
+            "--show-toplevel",
+        ).removesuffix("\n")
+        if not repository_root:
+            raise ForensicIngestError("Cannot determine Git worktree root")
+        self.path = Path(repository_root).resolve()
         attributes_path = self._git_path("info/attributes")
         self.local_attributes_path = attributes_path
         # Repository-local files that rewrite or truncate reachable history.
@@ -825,25 +832,55 @@ class GitRepository:
             int(match.group(3) or "0"),
         )
 
-    def _git_path(self, name: str) -> Path:
-        value = Path(self.run("rev-parse", "--git-path", name).strip())
+    def _git_path(self, name: str, *, cwd: Optional[Path] = None) -> Path:
+        worktree = self.path if cwd is None else cwd.resolve()
+        try:
+            result = subprocess.run(
+                self._git_command("rev-parse", "--git-path", name),
+                cwd=worktree,
+                env=self.environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ForensicIngestError(
+                f"Cannot determine repository-local {name} path: {redact(exc)}"
+            ) from exc
+        if result.returncode:
+            diagnostic = result.stderr.decode("utf-8", errors="replace")
+            raise ForensicIngestError(
+                f"Cannot determine repository-local {name} path: "
+                f"{redact(diagnostic or result.returncode)}"
+            )
+        value = Path(
+            result.stdout.decode("utf-8", errors="surrogateescape").removesuffix("\n")
+        )
         if not value.is_absolute():
-            value = self.path / value
+            value = worktree / value
         return value.resolve()
 
-    def _assert_no_local_attributes(self) -> None:
-        if self.local_attributes_path is None:
+    def _assert_no_local_attributes(self, cwd: Optional[Path] = None) -> None:
+        worktree = self.path if cwd is None else cwd.resolve()
+        if worktree == self.path:
+            attributes_path = self.local_attributes_path
+            history_paths = self.local_history_paths
+        else:
+            attributes_path = self._git_path("info/attributes", cwd=worktree)
+            history_paths = {}
+        if attributes_path is None:
             return
         try:
             if (
-                self.local_attributes_path.exists()
-                and self.local_attributes_path.stat().st_size
+                attributes_path.exists()
+                and attributes_path.stat().st_size
             ):
                 raise ForensicIngestError(
                     "Repository-local info/attributes is not allowed during "
                     "forensic extraction"
                 )
-            for name, path in self.local_history_paths.items():
+            for name, path in history_paths.items():
                 if path.exists() and path.stat().st_size:
                     raise ForensicIngestError(
                         f"Repository-local {name} rewrites history and is not "
@@ -874,7 +911,7 @@ class GitRepository:
         cwd: Optional[Path] = None,
         core_autocrlf: str = "false",
     ) -> bytes:
-        self._assert_no_local_attributes()
+        self._assert_no_local_attributes(cwd)
         try:
             result = subprocess.run(
                 self._git_command(*arguments, core_autocrlf=core_autocrlf),
@@ -897,10 +934,75 @@ class GitRepository:
             return result.returncode.to_bytes(4, "big", signed=True) + result.stdout
         return result.stdout
 
+    def _update_digest_from_git(
+        self,
+        digest: Any,
+        *arguments: str,
+        cwd: Path,
+        core_autocrlf: str = "false",
+        timeout: int = 120,
+    ) -> None:
+        self._assert_no_local_attributes(cwd)
+        process: Optional[subprocess.Popen[bytes]] = None
+        try:
+            with tempfile.TemporaryFile() as output:
+                with tempfile.TemporaryFile() as error:
+                    try:
+                        process = subprocess.Popen(
+                            self._git_command(
+                                *arguments,
+                                core_autocrlf=core_autocrlf,
+                            ),
+                            cwd=cwd,
+                            env=self.environment,
+                            stdout=output,
+                            stderr=error,
+                        )
+                        process.wait(timeout=timeout)
+                    except subprocess.TimeoutExpired as exc:
+                        if process is not None and process.poll() is None:
+                            process.kill()
+                            process.wait()
+                        raise ForensicIngestError(
+                            f"git {arguments[0]} timed out"
+                        ) from exc
+                    except OSError as exc:
+                        raise ForensicIngestError(
+                            f"Git execution failed: {redact(exc)}"
+                        ) from exc
+
+                    if process is None:
+                        raise ForensicIngestError("Git process did not start")
+                    if process.returncode:
+                        error.seek(0)
+                        diagnostic = error.read().decode(
+                            "utf-8",
+                            errors="replace",
+                        )
+                        raise ForensicIngestError(
+                            f"git {arguments[0]} exited {process.returncode}: "
+                            f"{redact(diagnostic)}"
+                        )
+
+                    output.seek(0)
+                    while chunk := output.read(1024 * 1024):
+                        digest.update(chunk)
+        except OSError as exc:
+            raise ForensicIngestError(
+                f"Cannot stream Git output: {redact(exc)}"
+            ) from exc
+
     def _local_core_autocrlf(self, cwd: Path) -> str:
         try:
             result = subprocess.run(
-                ["git", "config", "--local", "--get", "core.autocrlf"],
+                [
+                    "git",
+                    "config",
+                    "--local",
+                    "--type=bool-or-str",
+                    "--get",
+                    "core.autocrlf",
+                ],
                 cwd=cwd,
                 env=self.environment,
                 stdout=subprocess.PIPE,
@@ -921,12 +1023,8 @@ class GitRepository:
                 f"{redact(diagnostic or result.returncode)}"
             )
         value = result.stdout.decode("utf-8", errors="replace").strip().lower()
-        if value in {"true", "yes", "on", "1"}:
-            return "true"
-        if value in {"false", "no", "off", "0", ""}:
-            return "false"
-        if value == "input":
-            return "input"
+        if value in {"true", "false", "input"}:
+            return value
         raise ForensicIngestError(
             "Repository-local core.autocrlf has an unsupported value"
         )
@@ -940,15 +1038,28 @@ class GitRepository:
         visited.add(cwd)
         autocrlf = self._local_core_autocrlf(cwd)
         digest = hashlib.sha256()
-        digest.update(
-            self.run_bytes(
-                "diff",
-                "--binary",
-                "HEAD",
-                cwd=cwd,
-                core_autocrlf=autocrlf,
-            )
+        patch_digest = hashlib.sha256()
+        self._update_digest_from_git(
+            patch_digest,
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
         )
+        digest.update(b"\0tracked-diff\0" + patch_digest.digest())
+
+        index_entries = self.run_bytes(
+            "ls-files",
+            "--stage",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        digest.update(b"\0index\0" + hashlib.sha256(index_entries).digest())
+
         untracked = self.run_bytes(
             "ls-files",
             "--others",
@@ -959,16 +1070,25 @@ class GitRepository:
         )
         for encoded_path in sorted(path for path in untracked.split(b"\0") if path):
             path = cwd / os.fsdecode(encoded_path)
-            digest.update(b"\0untracked\0" + encoded_path + b"\0")
             try:
                 metadata = path.lstat()
-                digest.update(metadata.st_mode.to_bytes(8, "big"))
+                file_digest = hashlib.sha256()
+                file_digest.update(metadata.st_mode.to_bytes(8, "big"))
                 if stat.S_ISREG(metadata.st_mode):
                     with path.open("rb") as stream:
                         while chunk := stream.read(1024 * 1024):
-                            digest.update(chunk)
+                            file_digest.update(chunk)
                 elif stat.S_ISLNK(metadata.st_mode):
-                    digest.update(os.fsencode(os.readlink(path)))
+                    file_digest.update(os.fsencode(os.readlink(path)))
+                elif stat.S_ISDIR(metadata.st_mode) and (
+                    (path / ".git").exists() or (path / ".git").is_symlink()
+                ):
+                    raise ForensicIngestError(
+                        "Untracked nested Git repository cannot be fingerprinted; "
+                        "move it outside the worktree, add it as a submodule, or "
+                        "ignore it intentionally: "
+                        f"{redact(path)}"
+                    )
                 else:
                     raise ForensicIngestError(
                         "Cannot fingerprint untracked non-file path: "
@@ -979,14 +1099,11 @@ class GitRepository:
                     "Cannot fingerprint untracked path "
                     f"{redact(path)}: {redact(exc)}"
                 ) from exc
+            digest.update(b"\0untracked\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            digest.update(file_digest.digest())
 
-        index_entries = self.run_bytes(
-            "ls-files",
-            "--stage",
-            "-z",
-            cwd=cwd,
-            core_autocrlf=autocrlf,
-        )
         for entry in index_entries.split(b"\0"):
             if not entry:
                 continue
@@ -1017,7 +1134,10 @@ class GitRepository:
                     "Cannot inspect populated submodule worktree: "
                     f"{redact(submodule_path)}"
                 )
-            digest.update(b"\0submodule\0" + encoded_path + b"\0")
+            self._assert_no_local_attributes(submodule_path)
+            digest.update(b"\0submodule\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
             digest.update(
                 self._worktree_content_fingerprint(submodule_path, visited)
             )

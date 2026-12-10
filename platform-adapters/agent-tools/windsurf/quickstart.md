@@ -35,8 +35,8 @@ your-repo/
    after review:
 
    ```bash
-   git add .devin/rules/agentic-agile.md
-   git commit -m "docs: add Devin Local workspace rule"
+   git -C /path/to/your-repo add .devin/rules/agentic-agile.md
+   git -C /path/to/your-repo commit -m "docs: add Devin Local workspace rule"
    ```
 
 ## Legacy Windsurf Files

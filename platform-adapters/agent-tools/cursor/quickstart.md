@@ -33,8 +33,8 @@ your-repo/
 4. Commit the file:
 
    ```bash
-   git add .cursor/rules/agentic-agile.mdc
-   git commit -m "docs: add Cursor project rule"
+   git -C /path/to/your-repo add .cursor/rules/agentic-agile.mdc
+   git -C /path/to/your-repo commit -m "docs: add Cursor project rule"
    ```
 
 ## Rule Format and Compatibility
