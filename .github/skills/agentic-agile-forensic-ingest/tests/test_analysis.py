@@ -1158,6 +1158,60 @@ class AnalysisTests(unittest.TestCase):
             "Raw line-ending changes to an already-dirty file must change the guard",
         )
 
+    def test_guard_handles_tracked_path_under_replaced_directory(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        before = repository.guard()
+
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        tracked_path.unlink()
+        tracked_path.parent.rmdir()
+        replacement = self.fixture.repo / "nested"
+        replacement.write_bytes(b"first replacement\n")
+
+        after_first_replacement = repository.guard()
+        replacement.write_bytes(b"second replacement\n")
+
+        self.assertNotEqual(before, after_first_replacement)
+        self.assertNotEqual(
+            after_first_replacement,
+            repository.guard(),
+            "The untracked replacement file must still be fingerprinted",
+        )
+
+    def test_guard_does_not_follow_symlinked_tracked_path_ancestor(self) -> None:
+        self.fixture.commit(
+            "baseline",
+            {"nested/tracked.txt": "tracked\n"},
+        )
+        repository = GitRepository(self.fixture.repo)
+        tracked_path = self.fixture.repo / "nested" / "tracked.txt"
+        ancestor = tracked_path.parent
+        real_lstat = Path.lstat
+        real_open = Path.open
+
+        def fake_lstat(path: Path):
+            if path == ancestor:
+                return os.stat_result(
+                    (stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        def reject_tracked_leaf_open(path: Path, *args: object, **kwargs: object):
+            if path == tracked_path:
+                self.fail("A tracked leaf below a symlinked ancestor was opened")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("forensic_ingest_lib.Path.lstat", new=fake_lstat):
+            with mock.patch(
+                "forensic_ingest_lib.Path.open",
+                new=reject_tracked_leaf_open,
+            ):
+                repository.guard()
+
     def test_guard_detects_index_changes_with_same_worktree(self) -> None:
         self.fixture.commit("baseline", {"README.md": "base\n"})
         repository = GitRepository(self.fixture.repo)

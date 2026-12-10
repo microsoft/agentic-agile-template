@@ -1092,6 +1092,37 @@ class GitRepository:
             self._assert_no_local_attributes(submodule_path)
             self._validate_submodule_attributes(submodule_path, visited)
 
+    def _tracked_path_metadata(
+        self,
+        path: Path,
+        cwd: Path,
+    ) -> os.stat_result | None:
+        current = cwd
+        for component in path.relative_to(cwd).parts[:-1]:
+            current /= component
+            try:
+                metadata = current.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot inspect tracked path ancestor "
+                    f"{redact(current)}: {redact(exc)}"
+                ) from exc
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(
+                metadata.st_mode
+            ):
+                return None
+
+        try:
+            return path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as exc:
+            raise ForensicIngestError(
+                f"Cannot inspect tracked path {redact(path)}: {redact(exc)}"
+            ) from exc
+
     def _worktree_content_fingerprint(
         self, cwd: Path, visited: set[Path]
     ) -> bytes:
@@ -1140,16 +1171,10 @@ class GitRepository:
             digest.update(b"\0tracked-content\0")
             digest.update(len(encoded_path).to_bytes(8, "big"))
             digest.update(encoded_path)
-            try:
-                metadata = path.lstat()
-            except FileNotFoundError:
+            metadata = self._tracked_path_metadata(path, cwd)
+            if metadata is None:
                 digest.update(b"\0missing\0")
                 continue
-            except OSError as exc:
-                raise ForensicIngestError(
-                    "Cannot inspect tracked path "
-                    f"{redact(path)}: {redact(exc)}"
-                ) from exc
 
             file_digest = hashlib.sha256()
             file_digest.update(metadata.st_mode.to_bytes(8, "big"))
