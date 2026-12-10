@@ -1045,9 +1045,12 @@ class GitRepository:
             if header.split(b" ", 1)[0] != b"160000":
                 continue
             submodule_path = cwd / os.fsdecode(encoded_path)
-            if not submodule_path.exists():
+            metadata = self._tracked_path_metadata(submodule_path, cwd)
+            if metadata is None:
                 continue
-            if submodule_path.is_symlink() or not submodule_path.is_dir():
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(
+                metadata.st_mode
+            ):
                 raise ForensicIngestError(
                     "Cannot inspect populated submodule worktree: "
                     f"{redact(submodule_path)}"

@@ -1212,6 +1212,68 @@ class AnalysisTests(unittest.TestCase):
             ):
                 repository.guard()
 
+    def test_submodule_preflight_does_not_follow_symlinked_ancestor(self) -> None:
+        self.fixture.commit("baseline", {"README.md": "base\n"})
+        repository = GitRepository(self.fixture.repo)
+        submodule_path = self.fixture.repo / "nested" / "module"
+        ancestor = submodule_path.parent
+        index_entries = b"160000 " + b"0" * 40 + b" 0\tnested/module\0"
+        real_lstat = Path.lstat
+        real_exists = Path.exists
+        real_is_symlink = Path.is_symlink
+        real_is_dir = Path.is_dir
+
+        def fake_lstat(path: Path):
+            if path == ancestor:
+                return os.stat_result(
+                    (stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                )
+            return real_lstat(path)
+
+        def fake_exists(path: Path):
+            if path in {submodule_path, submodule_path / ".git"}:
+                return True
+            return real_exists(path)
+
+        def fake_is_symlink(path: Path):
+            if path == submodule_path:
+                return False
+            return real_is_symlink(path)
+
+        def fake_is_dir(path: Path):
+            if path == submodule_path:
+                return True
+            return real_is_dir(path)
+
+        with mock.patch.object(repository, "run_bytes", return_value=index_entries):
+            with mock.patch(
+                "forensic_ingest_lib.Path.lstat",
+                new=fake_lstat,
+            ):
+                with mock.patch(
+                    "forensic_ingest_lib.Path.exists",
+                    side_effect=fake_exists,
+                ) as exists:
+                    with mock.patch(
+                        "forensic_ingest_lib.Path.is_symlink",
+                        new=fake_is_symlink,
+                    ):
+                        with mock.patch(
+                            "forensic_ingest_lib.Path.is_dir",
+                            new=fake_is_dir,
+                        ):
+                            with mock.patch.object(
+                                repository,
+                                "_assert_no_local_attributes",
+                            ) as inspect_submodule:
+                                repository._validate_submodule_attributes(
+                                    self.fixture.repo,
+                                    set(),
+                                )
+
+        exists.assert_not_called()
+        inspect_submodule.assert_not_called()
+
     def test_guard_detects_index_changes_with_same_worktree(self) -> None:
         self.fixture.commit("baseline", {"README.md": "base\n"})
         repository = GitRepository(self.fixture.repo)
