@@ -1158,6 +1158,15 @@ class AnalysisTests(unittest.TestCase):
             "Raw line-ending changes to an already-dirty file must change the guard",
         )
 
+    def test_guard_fingerprints_windows_command_file(self) -> None:
+        self.fixture.commit("baseline", {"build.cmd": "@echo off\n"})
+        repository = GitRepository(self.fixture.repo)
+
+        before = repository.guard()
+        self.fixture.write("build.cmd", "@echo on\n")
+
+        self.assertNotEqual(before, repository.guard())
+
     def test_guard_handles_tracked_path_under_replaced_directory(self) -> None:
         self.fixture.commit(
             "baseline",

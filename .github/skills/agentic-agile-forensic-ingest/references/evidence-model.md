@@ -121,7 +121,11 @@ the complete immutable object graph. Commit subjects and paths are retained
 byte-faithfully through surrogate-escape decoding.
 
 The guard detects concurrent or accidental Git/ref/worktree mutation; it does
-not lock the repository. Run against a stable checkout.
+not lock the repository. Submodule inspection uses path-based Git working
+directories and is not protected against concurrent replacement by a symlink.
+Run against a stable, trusted checkout. On Windows, the guard rejects reparse
+points even when they do not redirect paths, including some cloud placeholders
+and deduplicated files.
 
 ## Diagnostic safety
 

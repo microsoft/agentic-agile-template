@@ -1144,12 +1144,12 @@ class GitRepository:
                     or (
                         before.st_dev,
                         before.st_ino,
-                        before.st_mode,
+                        stat.S_IFMT(before.st_mode),
                     )
                     != (
                         expected_metadata.st_dev,
                         expected_metadata.st_ino,
-                        expected_metadata.st_mode,
+                        stat.S_IFMT(expected_metadata.st_mode),
                     )
                 ):
                     raise ForensicIngestError(

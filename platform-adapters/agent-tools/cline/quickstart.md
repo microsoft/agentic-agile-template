@@ -28,7 +28,7 @@ your-repo/
      exit 1
    fi
    target="$repo/.clinerules/agentic-agile.md"
-   if [ -e "$target" ]; then
+   if [ -e "$target" ] || [ -L "$target" ]; then
      printf 'Target already exists; review and merge it manually before copying.\n' >&2
      exit 1
    fi
@@ -42,7 +42,7 @@ your-repo/
    ```bash
    repo=/path/to/your-repo
    target="$repo/.cline/rules/agentic-agile.md"
-   if [ -e "$target" ]; then
+   if [ -e "$target" ] || [ -L "$target" ]; then
      printf 'Target already exists; review and merge it manually before copying.\n' >&2
      exit 1
    fi
