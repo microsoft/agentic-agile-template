@@ -1,0 +1,36 @@
+version: 2.1
+
+executors:
+  linux:
+    docker:
+      - image: cimg/base:stable
+
+jobs:
+  lint:
+    executor: linux
+    steps:
+      - checkout
+      - run:
+          name: Lint
+          command: bash -euo pipefail .ci/lint.sh
+  test:
+    executor: linux
+    steps:
+      - checkout
+      - run:
+          name: Test
+          command: bash -euo pipefail .ci/test.sh
+  verify-story:
+    executor: linux
+    steps:
+      - checkout
+      - run:
+          name: Verify story
+          command: bash -euo pipefail .ci/verify-story.sh
+
+workflows:
+  validate:
+    jobs:
+      - lint
+      - test
+      - verify-story

@@ -20,7 +20,7 @@ import tempfile
 import time
 import unicodedata
 from string import Template
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
+from typing import Any, BinaryIO, Callable, Iterable, Iterator, Mapping, Optional
 from uuid import UUID
 
 
@@ -709,6 +709,13 @@ class GitRepository:
         self.local_history_paths: dict[str, Path] = {}
         if not (self.path / ".git").exists() and not self._is_worktree():
             raise ForensicIngestError(f"Not a Git worktree: {self.path}")
+        repository_root = self.run(
+            "rev-parse",
+            "--show-toplevel",
+        ).removesuffix("\n")
+        if not repository_root:
+            raise ForensicIngestError("Cannot determine Git worktree root")
+        self.path = Path(repository_root).resolve()
         attributes_path = self._git_path("info/attributes")
         self.local_attributes_path = attributes_path
         # Repository-local files that rewrite or truncate reachable history.
@@ -731,7 +738,9 @@ class GitRepository:
                 "Canonical empty Git attribute tree is unavailable"
             )
 
-    def _git_command(self, *arguments: str) -> list[str]:
+    def _git_command(
+        self, *arguments: str, core_autocrlf: str = "false"
+    ) -> list[str]:
         if arguments and arguments[0] in {"diff", "diff-tree", "log", "show", "status"}:
             # Override arbitrary per-module rules, including .gitmodules settings.
             arguments = (arguments[0], "--ignore-submodules=none", *arguments[1:])
@@ -743,6 +752,10 @@ class GitRepository:
             f"attr.tree={EMPTY_TREE_SHA}",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            f"core.autocrlf={core_autocrlf}",
+            "-c",
+            "safe.bareRepository=explicit",
             "-c",
             "core.quotePath=true",
             "-c",
@@ -819,25 +832,55 @@ class GitRepository:
             int(match.group(3) or "0"),
         )
 
-    def _git_path(self, name: str) -> Path:
-        value = Path(self.run("rev-parse", "--git-path", name).strip())
+    def _git_path(self, name: str, *, cwd: Optional[Path] = None) -> Path:
+        worktree = self.path if cwd is None else cwd.resolve()
+        try:
+            result = subprocess.run(
+                self._git_command("rev-parse", "--git-path", name),
+                cwd=worktree,
+                env=self.environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ForensicIngestError(
+                f"Cannot determine repository-local {name} path: {redact(exc)}"
+            ) from exc
+        if result.returncode:
+            diagnostic = result.stderr.decode("utf-8", errors="replace")
+            raise ForensicIngestError(
+                f"Cannot determine repository-local {name} path: "
+                f"{redact(diagnostic or result.returncode)}"
+            )
+        value = Path(
+            result.stdout.decode("utf-8", errors="surrogateescape").removesuffix("\n")
+        )
         if not value.is_absolute():
-            value = self.path / value
+            value = worktree / value
         return value.resolve()
 
-    def _assert_no_local_attributes(self) -> None:
-        if self.local_attributes_path is None:
+    def _assert_no_local_attributes(self, cwd: Optional[Path] = None) -> None:
+        worktree = self.path if cwd is None else cwd.resolve()
+        if worktree == self.path:
+            attributes_path = self.local_attributes_path
+            history_paths = self.local_history_paths
+        else:
+            attributes_path = self._git_path("info/attributes", cwd=worktree)
+            history_paths = {}
+        if attributes_path is None:
             return
         try:
             if (
-                self.local_attributes_path.exists()
-                and self.local_attributes_path.stat().st_size
+                attributes_path.exists()
+                and attributes_path.stat().st_size
             ):
                 raise ForensicIngestError(
                     "Repository-local info/attributes is not allowed during "
                     "forensic extraction"
                 )
-            for name, path in self.local_history_paths.items():
+            for name, path in history_paths.items():
                 if path.exists() and path.stat().st_size:
                     raise ForensicIngestError(
                         f"Repository-local {name} rewrites history and is not "
@@ -865,12 +908,14 @@ class GitRepository:
         input_bytes: Optional[bytes] = None,
         check: bool = True,
         timeout: int = 120,
+        cwd: Optional[Path] = None,
+        core_autocrlf: str = "false",
     ) -> bytes:
-        self._assert_no_local_attributes()
+        self._assert_no_local_attributes(cwd)
         try:
             result = subprocess.run(
-                self._git_command(*arguments),
-                cwd=self.path,
+                self._git_command(*arguments, core_autocrlf=core_autocrlf),
+                cwd=self.path if cwd is None else cwd,
                 env=self.environment,
                 input=input_bytes,
                 stdout=subprocess.PIPE,
@@ -888,6 +933,665 @@ class GitRepository:
         if not check:
             return result.returncode.to_bytes(4, "big", signed=True) + result.stdout
         return result.stdout
+
+    def _update_digest_from_git(
+        self,
+        digest: Any,
+        *arguments: str,
+        cwd: Path,
+        core_autocrlf: str = "false",
+        timeout: int = 120,
+    ) -> None:
+        self._assert_no_local_attributes(cwd)
+        process: Optional[subprocess.Popen[bytes]] = None
+        try:
+            with tempfile.TemporaryFile() as output:
+                with tempfile.TemporaryFile() as error:
+                    try:
+                        process = subprocess.Popen(
+                            self._git_command(
+                                *arguments,
+                                core_autocrlf=core_autocrlf,
+                            ),
+                            cwd=cwd,
+                            env=self.environment,
+                            stdout=output,
+                            stderr=error,
+                        )
+                        process.wait(timeout=timeout)
+                    except subprocess.TimeoutExpired as exc:
+                        if process is not None and process.poll() is None:
+                            process.kill()
+                            process.wait()
+                        raise ForensicIngestError(
+                            f"git {arguments[0]} timed out"
+                        ) from exc
+                    except OSError as exc:
+                        raise ForensicIngestError(
+                            f"Git execution failed: {redact(exc)}"
+                        ) from exc
+
+                    if process is None:
+                        raise ForensicIngestError("Git process did not start")
+                    if process.returncode:
+                        error.seek(0)
+                        diagnostic = error.read().decode(
+                            "utf-8",
+                            errors="replace",
+                        )
+                        raise ForensicIngestError(
+                            f"git {arguments[0]} exited {process.returncode}: "
+                            f"{redact(diagnostic)}"
+                        )
+
+                    output.seek(0)
+                    while chunk := output.read(1024 * 1024):
+                        digest.update(chunk)
+        except OSError as exc:
+            raise ForensicIngestError(
+                f"Cannot stream Git output: {redact(exc)}"
+            ) from exc
+
+    def _local_core_autocrlf(self, cwd: Path) -> str:
+        try:
+            result = subprocess.run(
+                [
+                    "git",
+                    "config",
+                    "--local",
+                    "--type=bool-or-str",
+                    "--get",
+                    "core.autocrlf",
+                ],
+                cwd=cwd,
+                env=self.environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ForensicIngestError(
+                f"Cannot read repository-local core.autocrlf: {redact(exc)}"
+            ) from exc
+        if result.returncode == 1:
+            return "false"
+        if result.returncode:
+            diagnostic = result.stderr.decode("utf-8", errors="replace")
+            raise ForensicIngestError(
+                "Cannot read repository-local core.autocrlf: "
+                f"{redact(diagnostic or result.returncode)}"
+            )
+        value = result.stdout.decode("utf-8", errors="replace").strip().lower()
+        if value in {"true", "false", "input"}:
+            return value
+        raise ForensicIngestError(
+            "Repository-local core.autocrlf has an unsupported value"
+        )
+
+    def _populated_submodule_worktrees(
+        self,
+        cwd: Path,
+        index_entries: bytes,
+    ) -> Iterator[tuple[bytes, Path]]:
+        for entry in index_entries.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, encoded_path = entry.partition(b"\t")
+            if not separator:
+                raise ForensicIngestError(
+                    "Malformed Git index entry during worktree check"
+                )
+            if header.split(b" ", 1)[0] != b"160000":
+                continue
+            submodule_path = cwd / os.fsdecode(encoded_path)
+            metadata = self._tracked_path_metadata(submodule_path, cwd)
+            if metadata is None:
+                continue
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(
+                metadata.st_mode
+            ):
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            if not (submodule_path / ".git").exists():
+                try:
+                    next(submodule_path.iterdir())
+                except StopIteration:
+                    continue
+                except OSError as exc:
+                    raise ForensicIngestError(
+                        "Cannot inspect populated submodule worktree "
+                        f"{redact(submodule_path)}: {redact(exc)}"
+                    ) from exc
+                raise ForensicIngestError(
+                    "Cannot inspect populated submodule worktree: "
+                    f"{redact(submodule_path)}"
+                )
+            yield encoded_path, submodule_path
+
+    def _validate_submodule_attributes(
+        self,
+        cwd: Path,
+        visited: set[Path],
+    ) -> None:
+        cwd = cwd.resolve()
+        if cwd in visited:
+            return
+        visited.add(cwd)
+        autocrlf = self._local_core_autocrlf(cwd)
+        index_entries = self.run_bytes(
+            "ls-files",
+            "--stage",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        for _, submodule_path in self._populated_submodule_worktrees(
+            cwd,
+            index_entries,
+        ):
+            self._assert_no_local_attributes(submodule_path)
+            self._validate_submodule_attributes(submodule_path, visited)
+
+    def _tracked_path_metadata(
+        self,
+        path: Path,
+        cwd: Path,
+    ) -> os.stat_result | None:
+        current = cwd
+        for component in path.relative_to(cwd).parts[:-1]:
+            current /= component
+            try:
+                metadata = current.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot inspect tracked path ancestor "
+                    f"{redact(current)}: {redact(exc)}"
+                ) from exc
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(
+                metadata.st_mode
+            ):
+                return None
+
+        try:
+            return path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as exc:
+            raise ForensicIngestError(
+                f"Cannot inspect tracked path {redact(path)}: {redact(exc)}"
+            ) from exc
+
+    @contextmanager
+    def _open_regular_file(
+        self,
+        path: Path,
+        cwd: Path,
+        expected_metadata: os.stat_result,
+    ) -> Iterator[BinaryIO]:
+        descriptor = self._open_regular_file_fd(path, cwd)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = -1
+            with stream:
+                before = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or (
+                        before.st_dev,
+                        before.st_ino,
+                        stat.S_IFMT(before.st_mode),
+                    )
+                    != (
+                        expected_metadata.st_dev,
+                        expected_metadata.st_ino,
+                        stat.S_IFMT(expected_metadata.st_mode),
+                    )
+                ):
+                    raise ForensicIngestError(
+                        "Worktree file changed while opening: "
+                        f"{redact(path)}"
+                    )
+                yield stream
+                after = os.fstat(stream.fileno())
+                if (
+                    before.st_dev,
+                    before.st_ino,
+                    before.st_mode,
+                    before.st_size,
+                    before.st_mtime_ns,
+                    before.st_ctime_ns,
+                ) != (
+                    after.st_dev,
+                    after.st_ino,
+                    after.st_mode,
+                    after.st_size,
+                    after.st_mtime_ns,
+                    after.st_ctime_ns,
+                ):
+                    raise ForensicIngestError(
+                        "Worktree file changed while fingerprinting: "
+                        f"{redact(path)}"
+                    )
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    def _open_regular_file_fd(self, path: Path, cwd: Path) -> int:
+        try:
+            components = path.relative_to(cwd).parts
+            if not components:
+                raise ForensicIngestError(
+                    f"Cannot fingerprint worktree root as a file: {redact(path)}"
+                )
+            if os.name == "nt":
+                return self._open_windows_regular_file_fd(path, cwd, components)
+            return self._open_posix_regular_file_fd(cwd, components)
+        except ForensicIngestError:
+            raise
+        except (OSError, ValueError, ctypes.ArgumentError) as exc:
+            raise ForensicIngestError(
+                f"Cannot securely open worktree file {redact(path)}: "
+                f"{redact(exc)}"
+            ) from exc
+
+    def _open_posix_regular_file_fd(
+        self,
+        cwd: Path,
+        components: tuple[str, ...],
+    ) -> int:
+        required_flags = ("O_DIRECTORY", "O_NOFOLLOW")
+        if (
+            os.open not in os.supports_dir_fd
+            or any(not hasattr(os, flag) for flag in required_flags)
+        ):
+            raise ForensicIngestError(
+                "Secure descriptor-relative file opens are unavailable"
+            )
+
+        base_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        directory_flags = (
+            base_flags | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+        directory_fd = os.open(cwd, directory_flags)
+        try:
+            for component in components[:-1]:
+                next_fd = os.open(
+                    component,
+                    directory_flags,
+                    dir_fd=directory_fd,
+                )
+                previous_fd = directory_fd
+                directory_fd = next_fd
+                os.close(previous_fd)
+            return os.open(
+                components[-1],
+                base_flags | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=directory_fd,
+            )
+        finally:
+            os.close(directory_fd)
+
+    def _open_windows_regular_file_fd(
+        self,
+        path: Path,
+        cwd: Path,
+        components: tuple[str, ...],
+    ) -> int:
+        import msvcrt
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll", winmode=0x800)
+
+        class UnicodeString(ctypes.Structure):
+            _fields_ = (
+                ("Length", wintypes.USHORT),
+                ("MaximumLength", wintypes.USHORT),
+                ("Buffer", wintypes.LPWSTR),
+            )
+
+        class ObjectAttributes(ctypes.Structure):
+            _fields_ = (
+                ("Length", wintypes.ULONG),
+                ("RootDirectory", wintypes.HANDLE),
+                ("ObjectName", ctypes.POINTER(UnicodeString)),
+                ("Attributes", wintypes.ULONG),
+                ("SecurityDescriptor", wintypes.LPVOID),
+                ("SecurityQualityOfService", wintypes.LPVOID),
+            )
+
+        class IoStatusBlock(ctypes.Structure):
+            _fields_ = (
+                ("Status", ctypes.c_void_p),
+                ("Information", ctypes.c_size_t),
+            )
+
+        class FileAttributeTagInfo(ctypes.Structure):
+            _fields_ = (
+                ("FileAttributes", wintypes.DWORD),
+                ("ReparseTag", wintypes.DWORD),
+            )
+
+        create_file = kernel32.CreateFileW
+        create_file.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        create_file.restype = wintypes.HANDLE
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = (wintypes.HANDLE,)
+        close_handle.restype = wintypes.BOOL
+        get_file_info = kernel32.GetFileInformationByHandleEx
+        get_file_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+        )
+        get_file_info.restype = wintypes.BOOL
+        nt_create_file = ntdll.NtCreateFile
+        nt_create_file.argtypes = (
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.DWORD,
+            ctypes.POINTER(ObjectAttributes),
+            ctypes.POINTER(IoStatusBlock),
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+        )
+        nt_create_file.restype = wintypes.LONG
+        nt_status_to_error = ntdll.RtlNtStatusToDosError
+        nt_status_to_error.argtypes = (wintypes.LONG,)
+        nt_status_to_error.restype = wintypes.ULONG
+
+        invalid_handle = ctypes.c_void_p(-1).value
+        share_access = 0x1 | 0x2 | 0x4
+        file_open = 1
+        open_reparse_point = 0x00200000
+        synchronous_io = 0x00000020
+        directory_file = 0x00000001
+        non_directory_file = 0x00000040
+        file_attribute_tag_info = 9
+        file_attribute_directory = 0x00000010
+        file_attribute_reparse_point = 0x00000400
+        directory_access = 0x00000001 | 0x00000020 | 0x00000080 | 0x00100000
+        file_access = 0x00000001 | 0x00000080 | 0x00100000
+
+        def handle_value(handle: wintypes.HANDLE | int) -> int | None:
+            return handle.value if isinstance(handle, ctypes.c_void_p) else handle
+
+        def close(handle: wintypes.HANDLE | int) -> None:
+            value = handle_value(handle)
+            if value not in (None, 0, -1, invalid_handle) and not close_handle(value):
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def validate_handle(
+            handle: wintypes.HANDLE | int,
+            *,
+            is_directory: bool,
+        ) -> None:
+            info = FileAttributeTagInfo()
+            if not get_file_info(
+                handle,
+                file_attribute_tag_info,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if info.FileAttributes & file_attribute_reparse_point:
+                raise ForensicIngestError(
+                    f"Cannot follow worktree reparse point: {redact(path)}"
+                )
+            if bool(info.FileAttributes & file_attribute_directory) != is_directory:
+                raise ForensicIngestError(
+                    f"Worktree path changed type while opening: {redact(path)}"
+                )
+
+        def open_relative(
+            parent: wintypes.HANDLE | int,
+            component: str,
+            *,
+            is_directory: bool,
+        ) -> wintypes.HANDLE:
+            name_buffer = ctypes.create_unicode_buffer(component)
+            name_length = len(component.encode("utf-16-le"))
+            name = UnicodeString(
+                name_length,
+                name_length + 2,
+                ctypes.cast(name_buffer, wintypes.LPWSTR),
+            )
+            attributes = ObjectAttributes(
+                ctypes.sizeof(ObjectAttributes),
+                parent,
+                ctypes.pointer(name),
+                0x00000040,
+                None,
+                None,
+            )
+            status_block = IoStatusBlock()
+            handle = wintypes.HANDLE()
+            create_options = (
+                synchronous_io
+                | open_reparse_point
+                | (directory_file if is_directory else non_directory_file)
+            )
+            desired_access = directory_access if is_directory else file_access
+            status = nt_create_file(
+                ctypes.byref(handle),
+                desired_access,
+                ctypes.byref(attributes),
+                ctypes.byref(status_block),
+                None,
+                0,
+                share_access,
+                file_open,
+                create_options,
+                None,
+                0,
+            )
+            if status < 0:
+                raise ctypes.WinError(nt_status_to_error(status))
+            return handle
+
+        root_access = directory_access
+        root_flags = 0x02000000 | open_reparse_point
+        directory_handle = create_file(
+            str(cwd),
+            root_access,
+            share_access,
+            None,
+            3,
+            root_flags,
+            None,
+        )
+        if handle_value(directory_handle) in (-1, invalid_handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            validate_handle(directory_handle, is_directory=True)
+            for component in components[:-1]:
+                next_handle = open_relative(
+                    directory_handle,
+                    component,
+                    is_directory=True,
+                )
+                validated = False
+                try:
+                    validate_handle(next_handle, is_directory=True)
+                    validated = True
+                finally:
+                    if not validated:
+                        close(next_handle)
+                previous_handle = directory_handle
+                directory_handle = next_handle
+                close(previous_handle)
+
+            file_handle = open_relative(
+                directory_handle,
+                components[-1],
+                is_directory=False,
+            )
+            try:
+                validate_handle(file_handle, is_directory=False)
+                descriptor = msvcrt.open_osfhandle(
+                    handle_value(file_handle),
+                    os.O_RDONLY | os.O_BINARY | getattr(os, "O_NOINHERIT", 0),
+                )
+                file_handle = 0
+                return descriptor
+            finally:
+                close(file_handle)
+        finally:
+            close(directory_handle)
+
+    def _worktree_content_fingerprint(
+        self, cwd: Path, visited: set[Path]
+    ) -> bytes:
+        cwd = cwd.resolve()
+        if cwd in visited:
+            return b""
+        visited.add(cwd)
+        autocrlf = self._local_core_autocrlf(cwd)
+        digest = hashlib.sha256()
+        patch_digest = hashlib.sha256()
+        self._update_digest_from_git(
+            patch_digest,
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        digest.update(b"\0tracked-diff\0" + patch_digest.digest())
+
+        index_entries = self.run_bytes(
+            "ls-files",
+            "--stage",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        digest.update(b"\0index\0" + hashlib.sha256(index_entries).digest())
+
+        tracked_paths = set()
+        for entry in index_entries.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, encoded_path = entry.partition(b"\t")
+            if not separator:
+                raise ForensicIngestError(
+                    "Malformed Git index entry during worktree check"
+                )
+            if header.split(b" ", 1)[0] != b"160000":
+                tracked_paths.add(encoded_path)
+        for encoded_path in sorted(tracked_paths):
+            path = cwd / os.fsdecode(encoded_path)
+            digest.update(b"\0tracked-content\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            metadata = self._tracked_path_metadata(path, cwd)
+            if metadata is None:
+                digest.update(b"\0missing\0")
+                continue
+
+            file_digest = hashlib.sha256()
+            file_digest.update(metadata.st_mode.to_bytes(8, "big"))
+            try:
+                if stat.S_ISREG(metadata.st_mode):
+                    with self._open_regular_file(path, cwd, metadata) as stream:
+                        while chunk := stream.read(1024 * 1024):
+                            file_digest.update(chunk)
+                elif stat.S_ISLNK(metadata.st_mode):
+                    file_digest.update(os.fsencode(os.readlink(path)))
+                elif stat.S_ISDIR(metadata.st_mode):
+                    file_digest.update(b"directory")
+                else:
+                    raise ForensicIngestError(
+                        "Cannot fingerprint tracked non-file path: "
+                        f"{redact(path)}"
+                    )
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot fingerprint tracked path "
+                    f"{redact(path)}: {redact(exc)}"
+                ) from exc
+            digest.update(file_digest.digest())
+
+        untracked = self.run_bytes(
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            cwd=cwd,
+            core_autocrlf=autocrlf,
+        )
+        for encoded_path in sorted(path for path in untracked.split(b"\0") if path):
+            path = cwd / os.fsdecode(encoded_path)
+            try:
+                metadata = self._tracked_path_metadata(path, cwd)
+                if metadata is None:
+                    raise ForensicIngestError(
+                        f"Cannot fingerprint missing untracked path: {redact(path)}"
+                    )
+                file_digest = hashlib.sha256()
+                file_digest.update(metadata.st_mode.to_bytes(8, "big"))
+                if stat.S_ISREG(metadata.st_mode):
+                    with self._open_regular_file(path, cwd, metadata) as stream:
+                        while chunk := stream.read(1024 * 1024):
+                            file_digest.update(chunk)
+                elif stat.S_ISLNK(metadata.st_mode):
+                    file_digest.update(os.fsencode(os.readlink(path)))
+                elif stat.S_ISDIR(metadata.st_mode) and (
+                    (path / ".git").exists() or (path / ".git").is_symlink()
+                ):
+                    raise ForensicIngestError(
+                        "Untracked nested Git repository cannot be fingerprinted; "
+                        "move it outside the worktree, add it as a submodule, or "
+                        "ignore it intentionally: "
+                        f"{redact(path)}"
+                    )
+                else:
+                    raise ForensicIngestError(
+                        "Cannot fingerprint untracked non-file path: "
+                        f"{redact(path)}"
+                    )
+            except OSError as exc:
+                raise ForensicIngestError(
+                    "Cannot fingerprint untracked path "
+                    f"{redact(path)}: {redact(exc)}"
+                ) from exc
+            digest.update(b"\0untracked\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            digest.update(file_digest.digest())
+
+        for encoded_path, submodule_path in self._populated_submodule_worktrees(
+            cwd,
+            index_entries,
+        ):
+            self._assert_no_local_attributes(submodule_path)
+            digest.update(b"\0submodule\0")
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            digest.update(
+                self._worktree_content_fingerprint(submodule_path, visited)
+            )
+        return digest.digest()
 
     def run(self, *arguments: str, **kwargs: Any) -> str:
         return self.run_bytes(*arguments, **kwargs).decode(
@@ -923,16 +1627,25 @@ class GitRepository:
         return result.returncode == 0
 
     def guard(self) -> dict[str, str]:
+        autocrlf = self._local_core_autocrlf(self.path)
+        self._validate_submodule_attributes(self.path, set())
+        worktree = hashlib.sha256()
+        worktree.update(
+            self.run_bytes(
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                core_autocrlf=autocrlf,
+            )
+        )
+        worktree.update(self._worktree_content_fingerprint(self.path, set()))
         return {
             "head": self.run("rev-parse", "HEAD").strip(),
             "refs_sha256": hashlib.sha256(
                 self.run_bytes("for-each-ref", "--format=%(refname) %(objectname)")
             ).hexdigest(),
-            "worktree_sha256": hashlib.sha256(
-                self.run_bytes(
-                    "status", "--porcelain=v1", "-z", "--untracked-files=all"
-                )
-            ).hexdigest(),
+            "worktree_sha256": worktree.hexdigest(),
         }
 
     def selected_shas(self, baseline: Optional[str], tip: str) -> list[str]:

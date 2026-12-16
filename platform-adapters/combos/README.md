@@ -1,12 +1,17 @@
 # Combos
 
-A **combo** is a pre-assembled, tested combination of adapters from all three platform-adapter layers:
+A **combo** is a pre-assembled setup guide combining platform adapters for a
+specific stack. It usually includes one adapter from each layer; use `none` for
+CI/CD only when the combo intentionally documents another validation path. Its
+status records whether end-to-end adoption has actually been verified:
 
 - one **agent-tools** adapter (which AI coding agent)
 - one **issue-trackers** adapter (which backlog/story tool)
 - one **ci-cd** adapter (which pipeline system)
 
-Combos are the recommended starting point. Instead of manually assembling three separate adapters and verifying they work together, you pick the combo that matches your stack and follow a single setup guide.
+Combos provide one setup guide for a specific stack. All current combos are
+**Stub**: use their steps as an outline, then verify every layer in your own
+project before relying on the combination.
 
 ## Available Combos
 
@@ -15,8 +20,11 @@ Combos are the recommended starting point. Instead of manually assembling three 
 | [`claude-github-github-actions.md`](claude-github-github-actions.md) | Claude Code | GitHub Issues | GitHub Actions | Stub |
 | [`github-copilot-github-github-actions.md`](github-copilot-github-github-actions.md) | GitHub Copilot | GitHub Issues | GitHub Actions | Stub |
 | [`cursor-github-github-actions.md`](cursor-github-github-actions.md) | Cursor | GitHub Issues | GitHub Actions | Stub |
+| [`github-copilot-azure-devops-azure-pipelines.md`](github-copilot-azure-devops-azure-pipelines.md) | GitHub Copilot | Azure DevOps Boards | Azure Pipelines | Stub |
+| [`claude-jira-github-actions.md`](claude-jira-github-actions.md) | Claude Code | Jira | GitHub Actions | Stub |
+| [`cursor-linear-circleci.md`](cursor-linear-circleci.md) | Cursor | Linear | CircleCI | Stub |
 
-> The ci-cd layer is planned for v2. Until then, combos document CI/CD setup as manual steps. See [../ci-cd/README.md](../ci-cd/README.md) for details.
+> Five CI/CD starter adapters now exist. Use the [CI/CD adapter catalog](../ci-cd/README.md) to choose one, then follow that adapter's own quickstart and verify the hosted setup. The presence of adapter files is not sufficient to promote a combo from Stub.
 
 ## Review Cycle
 
@@ -33,7 +41,9 @@ The combo is **actively tested** against real projects by the core team or a des
 - A known-working example project linked in the combo document
 - Issues filed against it receive timely responses
 
-Maintained combos are safe to use in production teams. When something breaks, someone is accountable for fixing it.
+Maintained status indicates active verification and an accountable maintainer;
+it is not a guarantee of fitness for every production environment. Review the
+documented constraints and configure the stack for your project.
 
 ### Community
 The combo was **contributed and verified by a community member** but is not actively maintained by the core team. It has:
@@ -63,16 +73,16 @@ Combo files follow a strict naming convention:
 
 Where:
 - `<agent-tool>` is the slug of the agent-tools adapter directory (e.g., `claude`, `github-copilot`, `cursor`, `windsurf`, `cline`, `aider`)
-- `<issue-tracker>` is the slug of the issue-trackers adapter directory (e.g., `github`)
-- `<ci-cd>` is the slug of the ci-cd adapter (e.g., `github-actions` — once the ci-cd layer ships in v2)
+- `<issue-tracker>` is the slug of the issue-trackers adapter directory (e.g., `github`, `jira`, `linear`, `azure-devops`)
+- `<ci-cd>` is the slug of an existing ci-cd adapter (e.g., `github-actions`, `azure-pipelines`, `gitlab-ci`, `jenkins`, `circleci`)
 
 **Examples:**
 - `github-copilot-github-github-actions.md` — GitHub Copilot + GitHub Issues + GitHub Actions
 - `claude-github-github-actions.md` — Claude Code + GitHub Issues + GitHub Actions
 - `cursor-github-github-actions.md` — Cursor + GitHub Issues + GitHub Actions
 
-**About the ci-cd segment in v1:** the `platform-adapters/ci-cd/` layer is a planned v2 expansion — only a placeholder `README.md` ships today, and no per-system adapter directories (e.g., `ci-cd/github-actions/`) exist yet. The currently-shipped Stub combos use the eventual slug `github-actions` as a forward-looking placeholder, documenting CI/CD as manual setup steps until the layer adapters ship. Once the ci-cd layer adapters are in place (v2), new combos can either reference a real ci-cd slug or use `none` to mark that the combo is intentionally CI/CD-agnostic:
-- `github-copilot-github-none.md` _(future: combo that explicitly skips ci-cd configuration)_
+Use `none` only if a combo intentionally omits CI/CD and documents how validation
+is performed instead. All six current combos reference real adapter directories.
 
 ## Combo File Structure
 
@@ -87,7 +97,7 @@ Each combo file follows this structure (aligned with the shipped combo files in 
 ## Adapters Used
 - [Agent Tool](../agent-tools/<adapter-name>/)
 - [Issue Tracker](../issue-trackers/<adapter-name>/)
-- [CI/CD](../ci-cd/<adapter-name>/) _(planned for v2)_
+- [CI/CD](../ci-cd/<adapter-name>/)
 
 ## Quick Setup
 Step-by-step instructions for configuring the three layers together.
@@ -100,7 +110,7 @@ Integration-specific guidance, known limitations, and links to deeper docs.
 
 ## Adding a New Combo
 
-1. Verify that adapters exist in all three layers. The ci-cd layer adapters are planned for v2 — until they ship, use the forward-looking slug `github-actions` (matching the currently-shipped Stubs) or `none` for combos that are intentionally CI/CD-agnostic, and document CI/CD setup as manual steps in the combo's Quick Setup section.
+1. Verify that adapters exist in all three layers. Use `none` only for intentionally omitted CI/CD, documenting the alternative validation path in Quick Setup.
 2. Name the file using the `<agent-tool>-<issue-tracker>-<ci-cd>.md` convention.
 3. Set status to **Stub** initially.
 4. Fill in all sections of the combo file structure above.

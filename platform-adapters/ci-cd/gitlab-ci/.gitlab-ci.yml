@@ -1,0 +1,31 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+default:
+  image: debian:bookworm-slim
+  interruptible: true
+
+stages:
+  - lint
+  - test
+  - verify
+
+lint:
+  stage: lint
+  timeout: 1h
+  script:
+    - bash -euo pipefail .ci/lint.sh
+
+test:
+  stage: test
+  timeout: 1h
+  script:
+    - bash -euo pipefail .ci/test.sh
+
+verify-story:
+  stage: verify
+  timeout: 1h
+  script:
+    - bash -euo pipefail .ci/verify-story.sh

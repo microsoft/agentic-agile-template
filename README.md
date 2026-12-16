@@ -48,16 +48,30 @@ platform-adapters/
 │   ├── claude/            # Claude Code conventions and context patterns
 │   ├── github-copilot/    # GitHub Copilot instruction files
 │   ├── cursor/            # Cursor rules and context
-│   ├── windsurf/          # Windsurf configuration
+│   ├── windsurf/          # Windsurf / Devin Local rules
 │   ├── cline/             # Cline conventions
 │   └── aider/             # Aider conventions
 ├── issue-trackers/        # Workflow templates per issue tracker
-│   └── github/            # GitHub Issues adapter (more trackers planned)
-├── ci-cd/                 # CI/CD pipeline templates (placeholder — full layer planned for v2)
-└── combos/                # Tested stack combinations (e.g., github-copilot + github + github-actions)
+│   ├── github/            # GitHub Issues
+│   ├── jira/              # Jira description and field mapping
+│   ├── linear/            # Linear issue outline
+│   └── azure-devops/      # Process-aware Azure Boards work items
+├── ci-cd/                 # Starter pipelines with fixed project-owned validation gates
+│   ├── github-actions/
+│   ├── azure-pipelines/
+│   ├── gitlab-ci/
+│   ├── jenkins/
+│   └── circleci/
+└── combos/                # Six setup guides; status reflects actual hosted verification
 ```
 
 During onboarding, [`AGENTS.md`](AGENTS.md) asks which adapters your project needs and activates only those layers. This keeps agent context lean and targeted rather than flooding the agent with instructions for tools you don't use.
+
+The new tracker and CI/CD adapters are **implemented starters**, not a claim of
+verification in every hosted service. Follow their quickstarts, provide the
+project-owned lint/test/story-verification scripts, and observe successful and
+failed runs before making checks required. Combos remain **Stub** until a real
+end-to-end adoption is recorded.
 
 ### Sample Issues
 
@@ -74,7 +88,7 @@ These are **read-only onboarding references** — kept in version-controlled mar
 
 Click **"Use this template"** on the [GitHub repository page](https://github.com/microsoft/agentic-agile-template) to create a new repository with all the template files.
 
-Then open the project in your AI coding agent of choice (Claude Code, Cursor, Copilot, Windsurf, Cline, or Aider).
+Then open the project in your AI coding agent of choice (Claude Code, Cursor, Copilot, Windsurf / Devin Local, Cline, or Aider).
 
 ### 2. Follow the Guided Onboarding Dialogue
 
@@ -91,9 +105,13 @@ After this dialogue, agents reading the repository enter configured state and go
 
 ### 3. Create Your First Backlog
 
-> **Issues first:** Every work request must be captured as a GitHub Issue before implementation begins. Include the originating human prompt in the issue (use the "Originating Prompt" section in the issue template) so it's available for retrospectives.
+> **Issues first:** Capture every work request in the selected tracker before implementation begins; GitHub Issues is the default. Include the originating human prompt in the story's "Originating Prompt" section so it's available for retrospectives. Other trackers use their [story adapter](platform-adapters/issue-trackers/) rather than creating duplicate GitHub issues.
 
-Use the issue template at `.github/ISSUE_TEMPLATE/agentic-story.md` to create your first stories:
+Use the story template for the tracker selected during onboarding: use
+`.github/ISSUE_TEMPLATE/agentic-story.md` only for GitHub Issues; for Jira,
+Linear, or Azure DevOps, use the corresponding adapter under
+`platform-adapters/issue-trackers/`. Do not create duplicate GitHub issues when
+another tracker is selected.
 
 1. **Define an epic** — a feature too large for a single story.
 2. **Decompose it** — break it into stories with explicit file ownership. See [`docs/epic-decomposition-example.md`](docs/epic-decomposition-example.md) for a worked example.

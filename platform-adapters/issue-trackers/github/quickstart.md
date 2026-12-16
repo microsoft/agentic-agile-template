@@ -51,7 +51,8 @@ See [`docs/agentic-review-cycle.md`](../../../docs/agentic-review-cycle.md).
 To adapt the template for your team:
 
 1. Edit `.github/ISSUE_TEMPLATE/agentic-story.md` directly in your repository.
-2. Keep all seven core sections — agents depend on them for reliable parsing.
+2. Keep the required sections in the reference template. The Review Cycle
+   section is optional and may be removed when it is not used.
 3. Add team-specific fields (e.g., **Wave**, **Points**, **Component**) at the end rather than replacing existing sections.
 4. Update the `labels:` and `assignees:` front-matter fields to match your GitHub project configuration.
 

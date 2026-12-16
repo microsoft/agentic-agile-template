@@ -134,9 +134,10 @@ files for each:
 | Agent Tool     | File Path                             | Notes                                          |
 |----------------|---------------------------------------|------------------------------------------------|
 | Aider          | `CONVENTIONS.md`                      | This adapter — loaded via `--read` or conf     |
-| Cursor         | `.cursorrules`                        | Auto-loaded at repo root by Cursor             |
+| Cursor         | `.cursor/rules/*.mdc`                 | Cursor Project Rules                            |
 | Claude         | `CLAUDE.md`                           | Auto-loaded at repo root by Claude Code CLI    |
-| Cline          | `.clinerules`                         | Auto-loaded at repo root by Cline              |
+| Cline          | `.clinerules/*.md`                    | Cline workspace rules                           |
+| Windsurf / Devin Local | `.devin/rules/*.md`              | Current Devin Local rules                       |
 | GitHub Copilot | `.github/copilot-instructions.md`     | Copilot-specific, typically shorter            |
 | _Universal_    | `AGENTS.md`                           | Cross-agent canonical entry point (`agents.md` convention) |
 
@@ -149,8 +150,14 @@ this section is specific to aider and does not need to appear in other adapters.
 your-repo/
 ├── CLAUDE.md                          # Full context (Claude adapter)
 ├── CONVENTIONS.md                     # Aider adapter (this file) — includes Commit Message Format
-├── .cursorrules                       # Cursor adapter
-├── .clinerules                        # Cline adapter
+├── .cursor/
+│   └── rules/
+│       └── agentic-agile.mdc          # Cursor adapter
+├── .clinerules/
+│   └── agentic-agile.md              # Cline adapter
+├── .devin/
+│   └── rules/
+│       └── agentic-agile.md          # Windsurf / Devin Local adapter
 ├── AGENTS.md                          # Universal cross-agent entry point
 └── .github/
     └── copilot-instructions.md        # Copilot adapter (abbreviated subset)

@@ -36,6 +36,7 @@ class GitFixture:
         self.git("config", "user.name", "Fixture User")
         self.git("config", "user.email", "fixture@example.invalid")
         self.git("config", "commit.gpgSign", "false")
+        self.git("config", "core.autocrlf", "false")
 
     def close(self) -> None:
         self.temporary.cleanup()
@@ -124,7 +125,14 @@ class GitFixture:
         first = self.commit("first anchor", {"README.md": "first\n"})
         second = self.commit("second anchor", {"README.md": "second\n"})
         third = self.commit("third anchor", {"README.md": "third\n"})
-        self.git("clone", "--no-hardlinks", str(self.repo), "module")
+        self.git(
+            "clone",
+            "-c",
+            "core.autocrlf=false",
+            "--no-hardlinks",
+            str(self.repo),
+            "module",
+        )
         self.git("-C", "module", "checkout", "--detach", first)
         self.write(
             ".gitmodules",

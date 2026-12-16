@@ -1,11 +1,7 @@
-# Research note: The official Windsurf rules filename was verified against
-# community documentation and the Codeium blog — `.windsurfrules` is the
-# established convention for the repository root and continues to be supported.
-# Newer Windsurf versions also introduced a directory-based system at
-# `.windsurf/rules/` where rules are defined as named markdown files with
-# activation modes (always on, manual, glob, model decision). Verify the
-# current recommendation in the official documentation at https://docs.windsurf.com/
-# before deploying, as Windsurf's tooling evolves frequently.
+---
+description: Agentic-Agile project context, story workflow, and review expectations
+alwaysApply: true
+---
 
 # Agent Context — [Your Project Name]
 
@@ -13,7 +9,7 @@
 
 <!--
   2-3 sentences describing what this project does, who it's for, and what
-  problem it solves. Helps Cascade understand the domain and make
+  problem it solves. Helps the AI understand the domain and make
   appropriate design decisions.
 
   Example:
@@ -55,7 +51,7 @@ project-root/
 ## Coding Conventions
 
 <!--
-  Rules Cascade should follow when generating or modifying code.
+  Rules the AI should follow when generating or modifying code.
   Be explicit — the AI has no way to infer unwritten conventions.
 -->
 
@@ -99,7 +95,7 @@ project-root/
 
 <!--
   Branch strategy, commit message format, PR requirements,
-  and anything Cascade should know when helping with git or CI tasks.
+  and anything the AI should know when helping with git or CI tasks.
 -->
 
 - **Branches:** [e.g., `feature/<ticket>-<slug>`, `fix/<ticket>-<slug>`]
@@ -127,7 +123,7 @@ project-root/
 ## What Not to Do
 
 <!--
-  Explicit anti-patterns. Cascade will follow these as hard rules.
+  Explicit anti-patterns. The AI will follow these as hard rules.
 -->
 
 - [e.g., "Do not use `any` type in TypeScript — use `unknown` and narrow explicitly"]
@@ -138,11 +134,11 @@ project-root/
 
 ## Review cycle
 
-Full pattern: [docs/agentic-review-cycle.md](docs/agentic-review-cycle.md).
+Full pattern: [docs/agentic-review-cycle.md](../../docs/agentic-review-cycle.md).
 
 - Fix whole classes of defect, not single instances; prefer allowlists and add a class-level regression test.
 - After any high-severity finding, review all open findings together, group by root cause, write one fix plan, then implement once.
 - Batch fixes, run targeted tests then the full suite once, and request one exact-head review per batch.
 - Stop when the reviewer reports no high or medium findings (or only negligible ones); record remaining low items.
 - Hygiene: never merge on a human's behalf; reply to and resolve each addressed thread with the fix commit; verify the commit has only intended files.
-- Windsurf: Cascade applies this file as always-on rules; give Cascade the full set of open review threads at once rather than one comment per prompt.
+- Cursor: applies this file to Agent and Chat; paste review comments into Chat, or use @-mentions of the PR, so all open findings are read together.

@@ -43,20 +43,19 @@ git commit -m "docs: add agent context file"
 
 ---
 
-## Auto-Discovery
+## Discovery
 
-Claude reads `CLAUDE.md` automatically at the start of every conversation in a repository context. No additional configuration is required — Claude looks for this file at the repository root by default.
-
-When you open a project in Claude or start a Claude-assisted session, it will:
-1. Detect the repository root
-2. Load `CLAUDE.md` if present
-3. Apply the conventions, structure, and context to all responses in that session
+Claude Code loads applicable `CLAUDE.md` files from the current working
+directory and its parent directories. The project-root file is the target for
+this adapter; nested files may be loaded when working in their subdirectories.
+See the current [memory and project instructions documentation](https://code.claude.com/docs/en/memory)
+for hierarchy, imports and behavior.
 
 ---
 
 ## Configuration Notes
 
-- **Must be named exactly `CLAUDE.md`** — Claude does not auto-load files with other names (such as `AGENTS.md`, `CONTEXT.md`, or `agent-context.md`). If you want to support multiple agent tools, maintain separate files for each.
+- **Use the target name `CLAUDE.md`** for this adapter. Other tools may use different instruction files; do not assume Claude Code loads them unless the current documentation or project configuration says so.
 
 - **Keep the file under ~500 lines** — Longer files consume more context window on every interaction. Prioritize actionable information over completeness. If your conventions are extensive, link to external documents rather than inlining them.
 
@@ -74,7 +73,9 @@ If your team uses more than one AI coding assistant, you can maintain parallel a
 |------------|-----------|-------|
 | Claude | `CLAUDE.md` | Auto-loaded at repo root |
 | GitHub Copilot | `.github/copilot-instructions.md` | Copilot-specific, typically shorter |
-| Cursor | `.cursorrules` (or `.cursor/rules/` directory of `.mdc` files) | Cursor-specific conventions; see [`platform-adapters/agent-tools/cursor/`](../cursor/) |
+| Cursor | `.cursor/rules/*.mdc` | Cursor Project Rules; see [`platform-adapters/agent-tools/cursor/`](../cursor/) |
+| Cline | `.clinerules/*.md` | Cline workspace rules; see [`platform-adapters/agent-tools/cline/`](../cline/) |
+| Windsurf / Devin Local | `.devin/rules/*.md` | Current Devin Local rules; see [`platform-adapters/agent-tools/windsurf/`](../windsurf/) |
 | _Universal_ | `AGENTS.md` | Cross-agent canonical entry point (`agents.md` convention) |
 
 **Recommended approach:** Maintain a comprehensive `CLAUDE.md` as the source of truth, then create shorter adapter files for other tools that reference or summarize it. Avoid duplicating content — keep one authoritative source and derive the others.
@@ -92,7 +93,9 @@ your-repo/
 The template file includes a `Review Cycle` section; keep it when you copy. In short:
 
 1. Fix whole classes of findings, not instances; after any high-severity finding write one holistic fix plan first.
-2. Push one validated batch, then trigger the Claude review once on the pushed head.
+2. Push one validated batch, then request one exact-head review from the
+   repository's configured reviewer. Use a Claude Code review command only when
+   the installed client and repository configuration support it.
 3. Stop when no high or medium findings remain.
 4. Hygiene: never merge on the human's behalf; reply to and resolve threads with the fix commit; check the commit has only intended files.
 

@@ -112,7 +112,7 @@ Plan → Issue → Implement → Review → Merge → Docs
 | Phase | Description |
 |-------|-------------|
 | **Plan** | Define what to build. Identify scope, dependencies, and file ownership. |
-| **Issue** | Create a GitHub Issue with structured scope, acceptance criteria, and negative constraints. |
+| **Issue** | Create a story in the project's configured tracker with structured scope, acceptance criteria, and negative constraints. |
 | **Implement** | Build the feature in a feature branch. Follow coding conventions. Write tests. |
 | **Review** | Submit a PR. Every PR receives review that checks correctness, test coverage, and convention compliance. |
 | **Merge** | Merge to the integration branch after review approval. |
@@ -133,8 +133,8 @@ Plan → Issue → Implement → Review → Merge → Docs
 
 ### Issues-First Rule
 
-- **Every work request must be captured as a GitHub Issue before implementation begins.** Do not start coding without a tracking issue. This ensures traceability from request to delivery.
-- **The originating human prompt must be preserved in the issue** — either in the "Originating Prompt" section of the issue description (see the agentic-story template) or as a comment. This enables retrospective evaluation of prompt quality (D4: Partnership Efficiency).
+- **Every work request must be captured in the project's configured tracker before implementation begins.** Do not start coding without a tracking story. This ensures traceability from request to delivery.
+- **Preserve the originating human prompt in the story** — use the tracker's "Originating Prompt" section or its equivalent, or retain it as a comment/link according to the selected tracker adapter. This enables retrospective evaluation of prompt quality (D4: Partnership Efficiency).
 - If a human prompt contains multiple work items, create separate issues for each.
 
 ---
@@ -303,7 +303,7 @@ Full pattern: [docs/agentic-review-cycle.md](docs/agentic-review-cycle.md).
 
 - Fix whole classes of finding (allowlist over denylist, class-level regression test), not single instances.
 - After any high-severity finding, review all open findings together, group by root cause, write one fix plan, then implement once.
-- Batch: fix everything, run the full suite once, push, then trigger the Claude review (e.g. GitHub Action or `/review`) once on the pushed head, never per finding or per commit.
+- Batch: fix everything, run the full suite once, push, then request one exact-head review from the repository's configured reviewer. Use a Claude Code review command only if the installed client and repository configuration support it; never request review per finding or per commit.
 - Stop when the review reports no high or medium findings; record remaining low items instead of chasing them.
 - Hygiene: never merge on the human's behalf; reply to and resolve each thread with the fix commit; confirm the commit has only intended files.
 
